@@ -234,7 +234,7 @@ class StorageBackendTest {
 
     @Test
     fun legacyAggregatedConfig_bothStoresPickSamePrimarySource() {
-        // D1：旧的「部分数据源优先」在新旧存储里都读成部分数据源，旧文件不改
+        // 旧的聚合模式按优先级落成主数据源；这里的优先级不是掌上公交优先，落成车来了；旧文件不改
         writeLegacy()
         context.getSharedPreferences("trackr_prefs", Context.MODE_PRIVATE).edit()
             .putString("engine_mode", "ALL")
@@ -245,7 +245,7 @@ class StorageBackendTest {
         val viaNew = seen(open())
         val viaLegacy = seen(open(forceLegacy = true))
 
-        assertEquals(EngineMode.CUSTOM, viaNew.engine)
+        assertEquals(EngineMode.CHELAILE, viaNew.engine)
         assertEquals(viaLegacy, viaNew)
         assertEquals(before, legacySnapshot())
     }
@@ -268,7 +268,7 @@ class StorageBackendTest {
             RouteGroupRepository.openFavorites(backend.favoritesStore), scope
         )
         transit.removeFavorite("mg_1")
-        transit.setEngineMode(EngineMode.CUSTOM)
+        transit.setEngineMode(EngineMode.MYGOLBS)
         transit.addSearchHistory("万达")
         transit.setShowOnLockScreen(false)
         transit.setAlertThresholdStops(3)
@@ -282,7 +282,7 @@ class StorageBackendTest {
         assertFalse(reopened.lockScreen)
         assertEquals(3, reopened.alertStops)
         assertEquals(listOf("051_100_7"), reopened.favorites.map { it.id })
-        assertEquals(EngineMode.CUSTOM, reopened.engine)
+        assertEquals(EngineMode.MYGOLBS, reopened.engine)
         assertEquals(listOf("万达", "59", "7路"), reopened.history)
         assertEquals("web-new", reopened.webKey)
         assertEquals("android-key", reopened.androidKey)

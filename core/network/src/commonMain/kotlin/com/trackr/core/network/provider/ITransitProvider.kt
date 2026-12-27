@@ -14,8 +14,8 @@ import com.trackr.core.network.provider.model.StopDetailRequest
 /**
  * 实时公交数据源 Provider 标准契约。
  *
- * Trackr 自身只带一个实现：[com.trackr.core.network.provider.custom.CustomTransitProvider]，
- * 它把这些调用转成 Trackr 数据源协议（HTTP + JSON，见 docs/provider-api.md）发给用户自己部署的服务。
+ * 实现包括旧版内置的车来了 / 掌上公交 Provider，以及用户自行接入的
+ * [com.trackr.core.network.provider.custom.CustomTransitProvider]（按 Trackr 数据源协议发给用户部署的服务）。
  */
 interface ITransitProvider {
     val sourceType: DataSourceType

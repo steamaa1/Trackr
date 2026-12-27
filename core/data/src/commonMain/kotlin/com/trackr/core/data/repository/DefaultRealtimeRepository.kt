@@ -9,6 +9,7 @@ import com.trackr.core.model.BusLineDirection
 import com.trackr.core.model.BusLineSummary
 import com.trackr.core.model.BusStop
 import com.trackr.core.model.DataSourceType
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteItem
 import com.trackr.core.model.FavoriteStation
 import com.trackr.core.model.LineTimetable
@@ -88,6 +89,7 @@ class DefaultRealtimeRepository(
      * 线路详情 key：同一数据源 / 城市 / 线路 / 候车站的请求视为同一份数据
      */
     private data class LineDetailKey(
+        val mode: EngineMode,
         val source: DataSourceType,
         val cityKey: String,
         val lineId: String,
@@ -127,16 +129,13 @@ class DefaultRealtimeRepository(
         private set
 
     override suspend fun getSupportedCities(forceRefresh: Boolean): Result<List<TransitCity>> = runCatching {
-        if (!forceRefresh && cachedCities.isNotEmpty()) {
-            return@runCatching cachedCities
-        }
-        val cities = coordinator.getSupportedCities(forceRefresh)
+        val cities = coordinator.getSupportedCities(forceRefresh, settings.engineMode.value)
         cachedCities = cities
         cities
     }
 
     override suspend fun unreachableCities(cities: List<TransitCity>): Set<String> =
-        runCatching { coordinator.unreachableCities(cities) }.getOrDefault(emptySet())
+        runCatching { coordinator.unreachableCities(cities, settings.engineMode.value) }.getOrDefault(emptySet())
 
     override suspend fun listAllLines(city: TransitCity): Result<List<BusLineSummary>> = runCatching {
         coordinator.listAllLines(city, settings.engineMode.value)
@@ -145,7 +144,7 @@ class DefaultRealtimeRepository(
     override suspend fun resolveCityByLocation(wgsLat: Double, wgsLng: Double): Result<TransitCity?> = runCatching {
         withContext(Dispatchers.IO) {
             // 1) 优先尝试雷达 Provider GPS 逆地理服务（单次请求同时取地级市 + 区县）
-            var (resolvedName, rawDistrict) = coordinator.resolveLocationByCoords(wgsLat, wgsLng)
+            var (resolvedName, rawDistrict) = coordinator.resolveLocationByCoords(wgsLat, wgsLng, settings.engineMode.value)
 
             // 2) 地级市或区县任一缺失时，用系统自带逆地理（Android Geocoder）补齐：
             // 部分数据源逆地理只返回地级市不带区县，不补齐会导致县级定位落回地级市（Issue #57）。
@@ -288,6 +287,7 @@ class DefaultRealtimeRepository(
             directionHint = directionHint
         )
         val key = LineDetailKey(
+            mode = settings.engineMode.value,
             source = source,
             cityKey = city.lineCityKey,
             lineId = lineId,
@@ -306,9 +306,10 @@ class DefaultRealtimeRepository(
     }
 
     private suspend fun fetchLineDetail(city: TransitCity, request: LineDetailRequest): BusLineDetail {
-        val detail = coordinator.getLineDetail(city, request, settings.engineMode.value)
-        val sourceKey = (request.source ?: detail.line.source).let { coordinator.providerFor(it)?.cacheKey }.orEmpty()
-        val cacheKey = "$sourceKey|${city.lineCityKey}|${request.lineId}"
+        val mode = settings.engineMode.value
+        val detail = coordinator.getLineDetail(city, request, mode)
+        val sourceKey = coordinator.activeProviderFor(request.source ?: detail.line.source, mode)?.cacheKey.orEmpty()
+        val cacheKey = mode.name + "|" + sourceKey + "|" + city.lineCityKey + "|" + request.lineId
 
         // 静态站表有界 LRU 内存缓存维护
         val effectiveStops = synchronized(stopsLock) {
@@ -340,12 +341,12 @@ class DefaultRealtimeRepository(
     }
 
     override fun stopDetailIncludesBuses(source: DataSourceType): Boolean =
-        coordinator.providerFor(source)?.stopDetailIncludesBuses() ?: true
+        coordinator.activeProviderFor(source, settings.engineMode.value)?.stopDetailIncludesBuses() ?: true
 
     /** 收藏线路没车、线路详情又没给下一班时，用时刻表兜一次（30 秒内同一条线复用，限时避免拖慢整批收藏） */
     private suspend fun nextDepartureFromTimetable(city: TransitCity, line: BusLineDirection): String? {
         val now = nowHHmm()
-        val key = "${line.source.name}|${line.lineId}|${line.direction}|${city.lineCityKey}"
+        val key = settings.engineMode.value.name + "|" + line.source.name + "|" + line.lineId + "|" + line.direction + "|" + city.lineCityKey
         val timetable = withTimeoutOrNull(FAVORITE_TIMETABLE_TIMEOUT_MS) {
             runCatching {
                 favoriteTimetableFlights.get(key) {

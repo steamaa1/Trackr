@@ -27,7 +27,7 @@ import org.koin.dsl.module
  */
 val routeDataModule: Module = module {
     single { RouteAlignmentService(settings = get(), realtime = get(), coordinator = get()) }
-    single<RoutePlanRepository> { DefaultRoutePlanRepository(gateway = get(), alignment = get(), coordinator = get()) }
+    single<RoutePlanRepository> { DefaultRoutePlanRepository(gateway = get(), alignment = get(), coordinator = get(), settings = get()) }
     single { FavoriteGroupSelection() }
     // 首页当前坐标，给搜索用（拆分前搜索直接读首页状态）
     single { HomeCoordinates() }

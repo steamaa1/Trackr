@@ -10,6 +10,7 @@ import com.trackr.core.model.ThemeMode
 import com.trackr.core.model.ScheduledReminder
 import com.trackr.core.model.TransitCodeProvider
 import com.trackr.core.model.UiMode
+import com.trackr.core.model.dataSourceStatus
 import com.trackr.core.testing.FakeAmapKeyRepository
 import com.trackr.core.testing.FakeLocationSource
 import com.trackr.core.testing.FakeSettingsRepository
@@ -173,16 +174,17 @@ class MeViewModelTest {
     @Test
     fun dataSource_rowFollowsSettings() = runTest(main.dispatcher) {
         val viewModel = createViewModel()
-        // 不内置任何数据源：只有用户自行接入一种
-        assertEquals(listOf(EngineMode.CUSTOM), EngineMode.entries.toList())
-        assertEquals("未接入", customSourceLabel(CustomSourceConfig()))
+        // 新安装默认使用内置车来了
+        assertEquals(EngineMode.CHELAILE, viewModel.uiState.value.engineMode)
+        assertEquals("车来了", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
 
         // 数据源在「数据源」子页改，「我的」那一行跟着设置走
         val config = CustomSourceConfig(baseUrl = "https://my-source.test/trackr", token = "t")
         settings.setCustomSource(config)
+        settings.setEngineMode(EngineMode.CUSTOM)
         testScheduler.advanceUntilIdle()
         assertEquals(config, viewModel.uiState.value.customSource)
-        assertEquals("my-source.test", customSourceLabel(viewModel.uiState.value.customSource))
+        assertEquals("my-source.test", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
 
         val ruleConfig = CustomSourceConfig(
             mode = CustomSourceMode.LOCAL_RULE,
@@ -194,7 +196,17 @@ class MeViewModelTest {
         )
         settings.setCustomSource(ruleConfig)
         testScheduler.advanceUntilIdle()
-        assertEquals("规则：示例开放公交", customSourceLabel(viewModel.uiState.value.customSource))
+        assertEquals("规则：示例开放公交", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
+
+        settings.setEngineMode(EngineMode.MYGOLBS)
+        testScheduler.advanceUntilIdle()
+        assertEquals("掌上公交", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
+
+        settings.setEngineMode(EngineMode.NONE)
+        testScheduler.advanceUntilIdle()
+        val stopped = dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource)
+        assertEquals("未接入", stopped.label)
+        assertFalse(stopped.configured)
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.trackr.core.data.provider.TransitProviderCoordinator
 import com.trackr.core.data.repository.AmapRouteGateway
 import com.trackr.core.data.repository.AmapSignatureMismatch
 import com.trackr.core.data.repository.RoutePlanRepository
+import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.domain.math.CoordTransform
 import com.trackr.core.domain.math.RouteProjectionMath
 import com.trackr.core.model.AmapBusStopItem
@@ -43,6 +44,8 @@ class DefaultRoutePlanRepository(
     private val gateway: AmapRouteGateway,
     private val alignment: RouteAlignmentService,
     private val coordinator: TransitProviderCoordinator? = null,
+    /** 当前数据源模式；测试不传时按自定义数据源处理 */
+    private val settings: SettingsRepository? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** 墙钟（毫秒），用于算路缓存时间桶；测试可替换 */
     private val wallClockMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() }
@@ -67,6 +70,8 @@ class DefaultRoutePlanRepository(
 
     /** 周边公交站 LRU 缓存，键 = 城市 + 3 位小数网格坐标 + 半径 */
     private val nearbyBusStopsCache = AmapLruCache<String, List<AmapBusStopItem>>(NEARBY_BUS_STOPS_CACHE_SIZE)
+
+    private fun activeMode(): EngineMode = settings?.engineMode?.value ?: EngineMode.CUSTOM
 
     override fun isConfigured(): Boolean = gateway.isConfigured()
 
@@ -195,7 +200,7 @@ class DefaultRoutePlanRepository(
     private suspend fun searchLocalStopTips(keyword: String, city: TransitCity): List<AmapTipItem> {
         val coord = coordinator ?: return emptyList()
         return try {
-            val searchRes = coord.search(city, keyword, EngineMode.CUSTOM)
+            val searchRes = coord.search(city, keyword, activeMode())
             val stopTips = searchRes.stops.map { stop ->
                 // 数据源站点坐标是 WGS-84，传给高德算路前转成 GCJ-02
                 val loc = if (stop.wgsLat != 0.0 && stop.wgsLng != 0.0) {
@@ -325,8 +330,8 @@ class DefaultRoutePlanRepository(
                 val destCore = RouteProjectionMath.coreStopName(destination.name)
 
                 val (originSearch, destSearch) = coroutineScope {
-                    val o = async { coord.search(city, origin.name, EngineMode.CUSTOM) }
-                    val d = async { coord.search(city, destination.name, EngineMode.CUSTOM) }
+                    val o = async { coord.search(city, origin.name, activeMode()) }
+                    val d = async { coord.search(city, destination.name, activeMode()) }
                     o.await() to d.await()
                 }
 
@@ -346,14 +351,14 @@ class DefaultRoutePlanRepository(
                     val oTasks = originStops.take(2).map { stop ->
                         async {
                             runCatching {
-                                coord.getStopDetail(city, StopDetailRequest(stopId = stop.stopId, stopName = stop.name), EngineMode.CUSTOM)
+                                coord.getStopDetail(city, StopDetailRequest(stopId = stop.stopId, stopName = stop.name), activeMode())
                             }.getOrNull().orEmpty()
                         }
                     }
                     val dTasks = destStops.take(2).map { stop ->
                         async {
                             runCatching {
-                                coord.getStopDetail(city, StopDetailRequest(stopId = stop.stopId, stopName = stop.name), EngineMode.CUSTOM)
+                                coord.getStopDetail(city, StopDetailRequest(stopId = stop.stopId, stopName = stop.name), activeMode())
                             }.getOrNull().orEmpty()
                         }
                     }
@@ -421,14 +426,14 @@ class DefaultRoutePlanRepository(
                         val oTasks = originLines.take(3).map { l ->
                             async {
                                 runCatching {
-                                    coord.getLineDetail(city, LineDetailRequest(lineId = l.line.lineId, source = l.line.source, lineNameHint = l.line.name, directionHint = l.line.direction))
+                                    coord.getLineDetail(city, LineDetailRequest(lineId = l.line.lineId, source = l.line.source, lineNameHint = l.line.name, directionHint = l.line.direction), activeMode())
                                 }.getOrNull()
                             }
                         }
                         val dTasks = destLines.take(3).map { l ->
                             async {
                                 runCatching {
-                                    coord.getLineDetail(city, LineDetailRequest(lineId = l.line.lineId, source = l.line.source, lineNameHint = l.line.name, directionHint = l.line.direction))
+                                    coord.getLineDetail(city, LineDetailRequest(lineId = l.line.lineId, source = l.line.source, lineNameHint = l.line.name, directionHint = l.line.direction), activeMode())
                                 }.getOrNull()
                             }
                         }

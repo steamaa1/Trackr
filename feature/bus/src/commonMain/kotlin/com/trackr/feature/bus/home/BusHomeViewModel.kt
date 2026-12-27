@@ -246,7 +246,7 @@ class BusHomeViewModel(
             }
         }
 
-        // 观察当前数据源模式（只剩用户自行接入一种，保留给页面显示）
+        // 观察当前数据源模式（内置车来了 / 掌上公交、自建或未启用，供页面显示）
         viewModelScope.launch {
             settings.engineMode.collect { mode -> edit { it.copy(engineMode = mode) } }
         }

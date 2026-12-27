@@ -66,7 +66,7 @@ class FakeSettingsRepository(
         _hasSavedCity.value = saved
     }
 
-    private val _engineMode = MutableStateFlow(EngineMode.CUSTOM)
+    private val _engineMode = MutableStateFlow(EngineMode.CHELAILE)
     override val engineMode: StateFlow<EngineMode> = _engineMode.asStateFlow()
     private val _customSource = MutableStateFlow(CustomSourceConfig(baseUrl = "https://example.test"))
     override val customSource: StateFlow<CustomSourceConfig> = _customSource.asStateFlow()

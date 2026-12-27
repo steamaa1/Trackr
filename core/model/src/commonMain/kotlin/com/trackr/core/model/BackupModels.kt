@@ -15,6 +15,8 @@ data class TrackrBackup(
     val exportedAtMillis: Long = 0L,
     val appVersion: String? = null,
     val dataSource: CustomSourceConfig? = null,
+    /** 备份时的数据源模式（内置车来了 / 掌上公交、自建或未启用）；旧备份没有这个字段 */
+    val engineMode: EngineMode? = null,
     val selectedCity: TransitCity? = null,
     val favorites: TrackrFavoritesBackup? = null,
     val reminders: List<ScheduledReminder>? = null,

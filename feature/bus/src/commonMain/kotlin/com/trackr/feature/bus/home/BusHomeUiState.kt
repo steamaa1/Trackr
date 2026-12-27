@@ -64,7 +64,7 @@ data class BusHomeUiState(
     /** 全部追踪会话（可以同时追多项）；没在追踪时为空 */
     val trackingSessions: List<TrackingSession> = emptyList(),
     val isRefreshing: Boolean = false,
-    val engineMode: EngineMode = EngineMode.CUSTOM,
+    val engineMode: EngineMode = EngineMode.CHELAILE,
     /** 当前连不上数据源的城市名（支持 `cityReachability` 能力时填充） */
     val unreachableCityNames: Set<String> = emptySet(),
     /** 当前城市能整体列出来的线路（支持 `listAllLines` 能力时填充）；不支持时为空 */

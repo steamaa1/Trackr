@@ -17,6 +17,7 @@ class PersistentPreferencesTest {
         assertFalse(first.hasSavedCity.value)
         first.selectCity(TransitCity(cityId = "001", cityName = "北京"))
         first.setThemeMode(ThemeMode.Dark)
+        first.setCustomSource(CustomSourceConfig(baseUrl = "https://example.test"))
         first.setEngineMode(EngineMode.CUSTOM)
         first.setNearbyStopsCount(100)
         first.setAlertThresholdStops(-5)
@@ -55,11 +56,31 @@ class PersistentPreferencesTest {
         ))
         val settings = DefaultSettingsRepository.create(store, SerialWriter(backgroundScope))
         assertEquals("上海", settings.selectedCity.value.cityName)
-        assertEquals(EngineMode.CUSTOM, settings.engineMode.value)
+        assertEquals(EngineMode.CHELAILE, settings.engineMode.value)
         assertEquals(ThemeMode.System, settings.themeMode.value)
         assertEquals(UxProfile.MaterialDefault, settings.uxProfile.value)
         assertEquals(1, settings.nearbyStopsCount.value)
         assertEquals(AlertThreshold.MAX_STOPS, settings.alertThresholdStops.value)
+    }
+
+    @Test
+    fun freshSettingsDefaultToBuiltInChelaile() = runTest {
+        val settings = DefaultSettingsRepository.create(MemoryPreferencesStore(), SerialWriter(backgroundScope))
+        assertEquals(EngineMode.CHELAILE, settings.engineMode.value)
+    }
+
+    @Test
+    fun savedCustomSourceRecordMakesStoredCustomDefault() = runTest {
+        val store = MemoryPreferencesStore(TransitLocalSnapshot(customSourceJson = "{}"))
+        val settings = DefaultSettingsRepository.create(store, SerialWriter(backgroundScope))
+        assertEquals(EngineMode.CUSTOM, settings.engineMode.value)
+    }
+
+    @Test
+    fun explicitNoneIsNotReplacedByDefault() = runTest {
+        val store = MemoryPreferencesStore(TransitLocalSnapshot(engineMode = EngineMode.NONE.name))
+        val settings = DefaultSettingsRepository.create(store, SerialWriter(backgroundScope))
+        assertEquals(EngineMode.NONE, settings.engineMode.value)
     }
 
     @Test

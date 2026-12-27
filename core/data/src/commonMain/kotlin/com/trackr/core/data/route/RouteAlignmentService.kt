@@ -140,7 +140,7 @@ class RouteAlignmentService(
         fromCore: String,
         toCore: String
     ): SchemeLineMatch? = runCatching {
-        val searchRes = coord.search(city, lineName, EngineMode.CUSTOM)
+        val searchRes = coord.search(city, lineName, settings.engineMode.value)
         val matchedDirs = searchRes.lines.flatMap { it.directions }.filter { dir ->
             dir.name.contains(lineName) || lineName.contains(dir.name)
         }
@@ -221,7 +221,7 @@ class RouteAlignmentService(
         // 只走一条路径：有 coordinator 时直接搜索（不写搜索历史），否则走仓库；失败不再对同一上游重复请求
         val coord = coordinator
         val searchRes = if (coord != null) {
-            runCatching { coord.search(city, lineName, EngineMode.CUSTOM) }.getOrNull()
+            runCatching { coord.search(city, lineName, settings.engineMode.value) }.getOrNull()
         } else {
             runCatching { realtime.search(city, lineName).getOrNull() }.getOrNull()
         }
@@ -428,7 +428,7 @@ class RouteAlignmentService(
     /** 合成候选线路的对齐（带内存缓存：命中 24 小时，未命中 10 分钟内不重查） */
     suspend fun alignSyntheticCandidateCached(leg: TransitLeg, candidate: CandidateLine): CandidateLine? {
         val city = resolveCandidateCity(candidate, settings.selectedCity.value)
-        val sourceSig = settings.customSource.value.let { "${it.mode.name}:${it.ruleDigest.ifBlank { it.baseUrl }}" }
+        val sourceSig = settings.engineMode.value.name + ":" + settings.customSource.value.let { "${it.mode.name}:${it.ruleDigest.ifBlank { it.baseUrl }}" }
         val cacheKey = listOf(
             sourceSig, city.cityId, city.cityName, candidate.lineName, leg.fromStopName, leg.toStopName, candidate.direction
         ).joinToString("|")

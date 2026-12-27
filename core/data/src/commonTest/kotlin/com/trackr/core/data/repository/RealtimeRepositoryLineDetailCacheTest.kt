@@ -6,6 +6,7 @@ import com.trackr.core.model.BusLineDetail
 import com.trackr.core.model.BusLineDirection
 import com.trackr.core.model.BusStop
 import com.trackr.core.model.DataSourceType
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteStationLine
 import com.trackr.core.model.LineTimetable
 import com.trackr.core.model.NearbyStop
@@ -96,7 +97,7 @@ class RealtimeRepositoryLineDetailCacheTest {
         provider = GatedLineProvider(DataSourceType.CUSTOM)
         repository = DefaultRealtimeRepository(
             coordinator = TransitProviderCoordinator(provider),
-            settings = FakeSettingsRepository(),
+            settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
             favoritesRepository = FakeFavoritesRepository(),
             searchHistory = FakeSearchHistoryRepository(),
             userLocation = { null },
@@ -197,7 +198,7 @@ class RealtimeRepositoryLineDetailCacheTest {
         )
         val repo = DefaultRealtimeRepository(
             coordinator = TransitProviderCoordinator(provider),
-            settings = FakeSettingsRepository(),
+            settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
             favoritesRepository = favorites,
             searchHistory = FakeSearchHistoryRepository(),
             userLocation = { null },
@@ -232,7 +233,7 @@ class RealtimeRepositoryLineDetailCacheTest {
         )
         val repo = DefaultRealtimeRepository(
             coordinator = TransitProviderCoordinator(provider),
-            settings = FakeSettingsRepository(),
+            settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
             favoritesRepository = favorites,
             searchHistory = FakeSearchHistoryRepository(),
             userLocation = { null },
@@ -280,7 +281,7 @@ class RealtimeRepositoryLineDetailCacheTest {
         )
         val repo = DefaultRealtimeRepository(
             coordinator = TransitProviderCoordinator(provider),
-            settings = FakeSettingsRepository(),
+            settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
             favoritesRepository = favorites,
             searchHistory = FakeSearchHistoryRepository(),
             userLocation = { null },

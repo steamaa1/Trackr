@@ -7,6 +7,7 @@ import com.trackr.core.data.repository.DefaultFavoritesRepository
 import com.trackr.core.model.CandidateLine
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteGroup
 import com.trackr.core.model.FavoriteItem
 import com.trackr.core.model.FavoriteStation
@@ -140,6 +141,7 @@ class TrackrBackupServiceTest {
                     savedRules = listOf(ruleA, ruleB),
                 )
             )
+            setEngineMode(EngineMode.CUSTOM)
             selectCity(shanghai)
             setPreferredTransitCodeProvider(TransitCodeProvider.ALIPAY)
             setShowTransitCodeButton(false)
@@ -205,6 +207,7 @@ class TrackrBackupServiceTest {
 
         assertTrue(report.restoredDataSource)
         assertTrue(report.restoredPreferences)
+        assertEquals(EngineMode.CUSTOM, targetSettings.engineMode.value)
         assertEquals("digest-a", targetSettings.customSource.value.ruleDigest)
         assertEquals(2, targetSettings.customSource.value.ruleLibrary.size)
         assertEquals("secret-a", targetSettings.customSource.value.token)
@@ -277,6 +280,7 @@ class TrackrBackupServiceTest {
                     savedRules = listOf(ruleA),
                 )
             )
+            setEngineMode(EngineMode.CUSTOM)
             selectCity(beijing)
         }
         val currentFavs = DefaultFavoritesRepository.create(
@@ -337,6 +341,90 @@ class TrackrBackupServiceTest {
         assertTrue(currentFavs.favoriteGroups.value.any { it.id == "g_new" })
         // 提醒去重合并
         assertEquals(setOf("rem_1", "rem_2"), currentReminders.reminders.value.map { it.id }.toSet())
+    }
+
+    @Test
+    fun builtInSourceIsBackedUpAndRestored() = runTest {
+        val sourceSettings = FakeSettingsRepository().apply {
+            setCustomSource(CustomSourceConfig())
+            setEngineMode(EngineMode.MYGOLBS)
+        }
+        val exporter = TrackrBackupService(
+            settings = sourceSettings,
+            favorites = com.trackr.core.testing.FakeFavoritesRepository(),
+        )
+        val backup = exporter.createBackup()
+        assertEquals(EngineMode.MYGOLBS, backup.engineMode)
+        val summary = BackupSummary.from(backup)
+        assertTrue(summary.hasDataSource)
+        assertEquals("掌上公交", summary.activeSourceLabel)
+        assertEquals(listOf("h5.mygolbs.com"), summary.sourceHosts)
+
+        val targetSettings = FakeSettingsRepository().apply {
+            setEngineMode(EngineMode.NONE)
+        }
+        val restorer = TrackrBackupService(
+            settings = targetSettings,
+            favorites = com.trackr.core.testing.FakeFavoritesRepository(),
+        )
+        restorer.restore(backup, BackupRestoreOptions(mode = BackupRestoreMode.Replace))
+        assertEquals(EngineMode.MYGOLBS, targetSettings.engineMode.value)
+    }
+
+    @Test
+    fun mergeRestorePreservesCurrentActiveSourceMode() = runTest {
+        val currentSettings = FakeSettingsRepository().apply {
+            setEngineMode(EngineMode.MYGOLBS)
+        }
+        val incomingBackup = TrackrBackup(
+            exportedAtMillis = 1L,
+            engineMode = EngineMode.CHELAILE,
+            dataSource = CustomSourceConfig(
+                mode = CustomSourceMode.LOCAL_RULE,
+                ruleJson = ruleA.ruleJson,
+                ruleName = ruleA.ruleName,
+                ruleDigest = ruleA.ruleDigest,
+                approvedHostsCsv = ruleA.approvedHostsCsv,
+                privacyConfirmed = true,
+                savedRules = listOf(ruleA),
+            ),
+        )
+        val service = TrackrBackupService(
+            settings = currentSettings,
+            favorites = com.trackr.core.testing.FakeFavoritesRepository(),
+        )
+        service.restore(
+            backup = incomingBackup,
+            options = BackupRestoreOptions(mode = BackupRestoreMode.Merge, restoreDataSource = true),
+        )
+        assertEquals(EngineMode.MYGOLBS, currentSettings.engineMode.value)
+        assertEquals(setOf("digest-a"), currentSettings.customSource.value.ruleLibrary.map { it.ruleDigest }.toSet())
+    }
+
+    @Test
+    fun legacyBackupWithoutModeRestoresCustomSourceAsCustom() = runTest {
+        val backup = TrackrBackup(
+            exportedAtMillis = 1L,
+            dataSource = CustomSourceConfig(
+                mode = CustomSourceMode.LOCAL_RULE,
+                ruleJson = ruleA.ruleJson,
+                ruleName = ruleA.ruleName,
+                ruleDigest = ruleA.ruleDigest,
+                approvedHostsCsv = ruleA.approvedHostsCsv,
+                privacyConfirmed = true,
+                savedRules = listOf(ruleA),
+            ),
+        )
+        val targetSettings = FakeSettingsRepository().apply {
+            setEngineMode(EngineMode.CHELAILE)
+        }
+        val service = TrackrBackupService(
+            settings = targetSettings,
+            favorites = com.trackr.core.testing.FakeFavoritesRepository(),
+        )
+        service.restore(backup, BackupRestoreOptions(mode = BackupRestoreMode.Replace))
+        assertEquals(EngineMode.CUSTOM, targetSettings.engineMode.value)
+        assertEquals("digest-a", targetSettings.customSource.value.ruleDigest)
     }
 
     @Test

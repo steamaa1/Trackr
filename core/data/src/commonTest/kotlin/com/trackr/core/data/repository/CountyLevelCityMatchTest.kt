@@ -4,6 +4,7 @@ import com.trackr.core.data.provider.TransitProviderCoordinator
 import com.trackr.core.model.BusLineDetail
 import com.trackr.core.model.BusLineDirection
 import com.trackr.core.model.DataSourceType
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.LineTimetable
 import com.trackr.core.model.NearbyStop
 import com.trackr.core.model.ProvinceCityCatalog
@@ -95,7 +96,7 @@ class CountyLevelCityMatchTest {
         )
         val repo = DefaultRealtimeRepository(
             coordinator = TransitProviderCoordinator(provider),
-            settings = FakeSettingsRepository(),
+            settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
             favoritesRepository = FakeFavoritesRepository(),
             searchHistory = FakeSearchHistoryRepository(),
             userLocation = { null },
@@ -114,7 +115,7 @@ class CountyLevelCityMatchTest {
         val provider = StubGeoProvider(cities = emptyList())
         val repo = DefaultRealtimeRepository(
             coordinator = TransitProviderCoordinator(provider),
-            settings = FakeSettingsRepository(),
+            settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
             favoritesRepository = FakeFavoritesRepository(),
             searchHistory = FakeSearchHistoryRepository(),
             userLocation = { null },
@@ -140,7 +141,7 @@ class CountyLevelCityMatchTest {
         )
         val repo = DefaultRealtimeRepository(
             coordinator = TransitProviderCoordinator(provider),
-            settings = FakeSettingsRepository(),
+            settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
             favoritesRepository = FakeFavoritesRepository(),
             searchHistory = FakeSearchHistoryRepository(),
             userLocation = { null }

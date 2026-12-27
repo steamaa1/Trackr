@@ -38,13 +38,14 @@ class SettingsMigrationTest {
         val result = migration.migrate(emptyPreferences())
         migration.cleanUp()
 
-        assertEquals("CUSTOM", result[SettingsKeys.ENGINE_MODE])
+        // 认不出的旧数据源名不再导入；没存过数据源模式时由读取方套默认内置源
+        assertNull(result[SettingsKeys.ENGINE_MODE])
         assertEquals(6, result[SettingsKeys.NEARBY_STOPS_COUNT])
         assertEquals(false, result[SettingsKeys.LIVE_NOTIFICATION_ENABLED])
         assertEquals(2, result[SettingsKeys.FAVORITES_GROUP_MIGRATION_VERSION])
         assertEquals(0, result[SettingsKeys.LEGACY_IMPORT_GEN])
-        // 6 个设置 + 导入代数（D1 起聚合优先级不导入）；收藏、历史这些列表进 Room，不进设置文件
-        assertEquals(7, result.asMap().size)
+        // 5 个设置 + 导入代数（聚合优先级不导入）；收藏、历史这些列表进 Room，不进设置文件
+        assertEquals(6, result.asMap().size)
         assertFalse(result.asMap().keys.any { it.name == LegacyPrefs.KEY_AGGREGATED_PRIORITY })
         assertEquals(before, LegacyFixtures.snapshot(context))
     }
@@ -58,14 +59,14 @@ class SettingsMigrationTest {
 
     @Test
     fun settings_reimport_overwritesOnlyKeysPresentInLegacy() = runBlocking {
-        LegacyFixtures.prefs(context, LegacyPrefs.TRANSIT).edit().putString("engine_mode", "LEGACY_SOURCE").commit()
+        LegacyFixtures.prefs(context, LegacyPrefs.TRANSIT).edit().putString("engine_mode", "MYGOLBS").commit()
         val current = mutablePreferencesOf(
-            SettingsKeys.ENGINE_MODE to "LEGACY_SOURCE_B",
+            SettingsKeys.ENGINE_MODE to "CHELAILE",
             SettingsKeys.NEARBY_STOPS_COUNT to 8,
             SettingsKeys.LEGACY_IMPORT_GEN to 0
         )
         val result = LegacySettingsMigration(context, generation = 1).migrate(current)
-        assertEquals("CUSTOM", result[SettingsKeys.ENGINE_MODE])
+        assertEquals("MYGOLBS", result[SettingsKeys.ENGINE_MODE])
         assertEquals(8, result[SettingsKeys.NEARBY_STOPS_COUNT])
         assertEquals(1, result[SettingsKeys.LEGACY_IMPORT_GEN])
     }
@@ -119,12 +120,16 @@ class SettingsMigrationTest {
     }
 
     @Test
-    fun dataSource_anyLegacyValue_becomesCustom() {
-        // 已不内置任何数据源：旧版本存过什么都落成「自行接入」，没存过的保持没存
-        assertEquals("CUSTOM", migrateDataSource("ALL", "LEGACY_SOURCE_B_FIRST"))
-        assertEquals("CUSTOM", migrateDataSource("LEGACY_SOURCE", null))
-        assertEquals("CUSTOM", migrateDataSource("LEGACY_SOURCE_B", "LEGACY_PRIORITY"))
-        assertEquals("CUSTOM", migrateDataSource(null, "LEGACY_SOURCE_B_FIRST"))
+    fun dataSource_legacyValues_mapToBuiltInPreference() {
+        // 车来了 / 掌上公交原样保留；ALL 按聚合优先级落成主数据源；认不出的旧值当没存
+        assertEquals("CHELAILE", migrateDataSource("CHELAILE", null))
+        assertEquals("MYGOLBS", migrateDataSource("MYGOLBS", null))
+        assertEquals("MYGOLBS", migrateDataSource("ALL", "MYGOLBS_FIRST"))
+        assertEquals("CHELAILE", migrateDataSource("ALL", "LEGACY_SOURCE_B_FIRST"))
+        assertEquals("MYGOLBS", migrateDataSource(null, "MYGOLBS_FIRST"))
+        assertNull(migrateDataSource("LEGACY_SOURCE", null))
+        assertNull(migrateDataSource("LEGACY_SOURCE_B", "LEGACY_PRIORITY"))
+        assertNull(migrateDataSource(null, "LEGACY_SOURCE_B_FIRST"))
         assertNull(migrateDataSource(null, null))
     }
 

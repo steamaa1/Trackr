@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.trackr.core.designsystem.theme.TrackrTheme
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.EngineMode
 import com.trackr.core.network.provider.rule.RuleUrlFetchResult
 import com.trackr.core.network.provider.rule.RuleUrlFetcher
 import com.trackr.core.network.provider.rule.RuleValidationResult
@@ -53,8 +54,11 @@ class DataSourceScreenTest {
     @get:Rule
     val rule = createComposeRule()
 
-    // 假仓库默认接了一个协议服务；这里从没接入开始
-    private val settings = FakeSettingsRepository().apply { setCustomSource(CustomSourceConfig()) }
+    // 假仓库默认接了一个协议服务；这里从自定义模式、从未接入开始
+    private val settings = FakeSettingsRepository().apply {
+        setCustomSource(CustomSourceConfig())
+        setEngineMode(EngineMode.CUSTOM)
+    }
     private val notices = MeNotices()
     private val switcher = DataSourceSwitcher(settings, notices)
 
@@ -149,6 +153,7 @@ class DataSourceScreenTest {
         }
 
         // 在用的第一份置顶为 Hero 卡，点第二份左侧圆点立即切换
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("saved_rule_${first.digest}"))
         rule.onNodeWithTag("saved_rule_${first.digest}").assertIsSelected()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("switch_rule_${second.digest}"))
         rule.onNodeWithTag("switch_rule_${second.digest}").performClick()
@@ -159,7 +164,9 @@ class DataSourceScreenTest {
         assertEquals("t2", result.token)
         assertTrue(result.isConfigured)
         assertEquals(2, result.savedRules.size)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("saved_rule_${second.digest}"))
         rule.onNodeWithTag("saved_rule_${second.digest}").assertIsSelected()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("switch_rule_${first.digest}"))
         rule.onNodeWithTag("switch_rule_${first.digest}").assertIsNotSelected()
     }
 
@@ -173,7 +180,7 @@ class DataSourceScreenTest {
             }
         }
 
-        rule.onNodeWithText("还没有添加数据源").assertIsDisplayed()
+        rule.onNodeWithText("还没有添加自建数据源").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("btn_add_rule").assertIsDisplayed()
     }
 
@@ -251,6 +258,7 @@ class DataSourceScreenTest {
     fun disconnect_fromHeroCard_asksFirst_thenStopsButKeepsRules() {
         val (first, _) = showTwoRules()
 
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("btn_disconnect_source"))
         rule.onNodeWithTag("btn_disconnect_source").performClick()
         rule.onNodeWithText("停用数据源？").assertIsDisplayed()
         assertTrue(settings.customSource.value.isConfigured)
@@ -259,6 +267,31 @@ class DataSourceScreenTest {
         rule.waitForIdle()
         assertFalse(settings.customSource.value.isConfigured)
         assertEquals(2, settings.customSource.value.ruleLibrary.size)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("switch_rule_$first"))
         rule.onNodeWithTag("switch_rule_$first").assertIsNotSelected()
+    }
+
+    @Test
+    fun builtInSources_canSwitchAndStop() {
+        settings.setEngineMode(EngineMode.CHELAILE)
+        val viewModel = DataSourceViewModel(switcher, notices)
+        rule.setContent {
+            TrackrTheme {
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
+                DataSourceScreen(state = state, onEvent = viewModel::onEvent)
+            }
+        }
+
+        rule.onNodeWithTag("switch_builtin_chelaile").assertIsSelected()
+        rule.onNodeWithTag("switch_builtin_mygolbs").performClick()
+        rule.waitForIdle()
+        assertEquals(EngineMode.MYGOLBS, settings.engineMode.value)
+        rule.onNodeWithTag("switch_builtin_mygolbs").assertIsSelected()
+
+        rule.onNodeWithTag("btn_disable_builtin_mygolbs").performClick()
+        rule.onNodeWithText("停用数据源？").assertIsDisplayed()
+        rule.onNode(hasText("停用") and hasAnyAncestor(isDialog()) and hasClickAction()).performClick()
+        rule.waitForIdle()
+        assertEquals(EngineMode.NONE, settings.engineMode.value)
     }
 }

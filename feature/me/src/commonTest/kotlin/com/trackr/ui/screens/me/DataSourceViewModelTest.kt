@@ -2,6 +2,7 @@ package com.trackr.ui.screens.me
 
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.EngineMode
 import com.trackr.core.network.provider.rule.RuleValidationResult
 import com.trackr.core.network.provider.rule.RuleValidator
 import com.trackr.core.testing.FakeSettingsRepository
@@ -39,8 +40,11 @@ class DataSourceViewModelTest {
     @BeforeTest
     fun setup() {
         main.install()
-        // 假仓库默认接了一个协议服务；这里从没接入开始
-        settings = FakeSettingsRepository().apply { setCustomSource(CustomSourceConfig()) }
+        // 假仓库默认接了一个协议服务；这里从自定义模式、从未接入开始
+        settings = FakeSettingsRepository().apply {
+            setCustomSource(CustomSourceConfig())
+            setEngineMode(EngineMode.CUSTOM)
+        }
         notices = MeNotices()
     }
 
@@ -147,6 +151,37 @@ class DataSourceViewModelTest {
         assertNull(vm.uiState.value.active)
         assertEquals(2, vm.uiState.value.rules.size)
         assertEquals("https://v1.example.org", vm.uiState.value.baseUrlInput)
+    }
+
+    @Test
+    fun builtInMode_showsCustomRulesInactive_andCanSwitchBack() = runTest(main.dispatcher) {
+        settings.setCustomSource(twoRules)
+        settings.setEngineMode(EngineMode.CHELAILE)
+        val vm = viewModel()
+        testScheduler.advanceUntilIdle()
+
+        val builtinState = vm.uiState.value
+        assertEquals(EngineMode.CHELAILE, builtinState.engineMode)
+        assertNull(builtinState.active)
+        assertTrue(builtinState.rules.none { it.active })
+        assertFalse(builtinState.protocolInUse)
+
+        vm.onEvent(DataSourceEvent.UseBuiltin(EngineMode.MYGOLBS))
+        testScheduler.advanceUntilIdle()
+        assertEquals(EngineMode.MYGOLBS, settings.engineMode.value)
+        assertEquals(EngineMode.MYGOLBS, vm.uiState.value.engineMode)
+
+        vm.onEvent(DataSourceEvent.UseRule(first.digest))
+        testScheduler.advanceUntilIdle()
+        assertEquals(EngineMode.CUSTOM, settings.engineMode.value)
+        assertEquals("示例规则", vm.uiState.value.active?.title)
+
+        vm.onEvent(DataSourceEvent.UseBuiltin(EngineMode.CHELAILE))
+        testScheduler.advanceUntilIdle()
+        vm.onEvent(DataSourceEvent.DisableBuiltin)
+        testScheduler.advanceUntilIdle()
+        assertEquals(EngineMode.NONE, settings.engineMode.value)
+        assertNull(vm.uiState.value.active)
     }
 
     @Test

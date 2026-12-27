@@ -45,9 +45,9 @@
 
 追客（Trackr / BusOnRoad）是一款实时公交到站追踪应用，以 Android 为主，iOS 版复用同一套页面（见 [iOS 启动工程](docs/ios.md)）。它把「下一班还有几分钟」放在第一屏，围绕公交、线路、站点和换乘路线组织信息，没有开屏广告，也没有信息流。
 
-应用基于 **Material Design 3 Expressive** 设计，采用 **MAD 分层架构 + Kotlin Multiplatform**：业务页面、状态和 UI 在 `commonMain`，Android / iOS 的平台能力经接口注入。**Trackr 不内置、不提供任何实时公交数据源**：使用前需要在「我的 → 数据源」中导入本地声明式 JSON 规则（见 [本地 JSON 规则规范](docs/rule-schema-v1.md)），或接入你自己部署的、实现了 [Trackr 数据源协议](docs/provider-api.md) 的服务。
+应用基于 **Material Design 3 Expressive** 设计，采用 **MAD 分层架构 + Kotlin Multiplatform**：业务页面、状态和 UI 在 `commonMain`，Android / iOS 的平台能力经接口注入。Trackr 默认内置旧版车来了、掌上公交两套实时公交数据源（接口地址固定）；也可以在「我的 → 数据源」中停用后改用本地声明式 JSON 规则（见 [本地 JSON 规则规范](docs/rule-schema-v1.md)），或接入你自己部署的、实现了 [Trackr 数据源协议](docs/provider-api.md) 的服务。
 
-> **发布说明**：GitHub Release 提供 Android 预编译安装包（`arm64-v8a` / `armeabi-v7a`），安装包**不含任何内置数据源和高德 Key**，首次使用请按下方说明配置数据源；iOS 端请按 [iOS 启动工程](docs/ios.md) 本地使用 Xcode 构建。
+> **发布说明**：GitHub Release 提供 Android 预编译安装包（`arm64-v8a` / `armeabi-v7a`），安装包内置旧版车来了、掌上公交数据源，**不含高德 Key**；也可以在「我的 → 数据源」切换为自建规则或服务。iOS 端请按 [iOS 启动工程](docs/ios.md) 本地使用 Xcode 构建。
 >
 > **签名变更说明**：自 `v0.2.1` 起，官方 Release 安装包已更换为全新签名，用于防止 `v0.1.x` 旧版本用户直接覆盖安装导致的数据源与数据格式冲突。从 `v0.1.x` 迁移请先卸载旧版本再全新安装；后续 `v0.2.x` 及以上版本可正常覆盖升级。
 
@@ -55,12 +55,12 @@
 
 ## 🔌 接入数据源
 
-Trackr 只负责展示与追踪，**不附带任何数据源**。首次使用时，在 App「我的 → 数据源」中任选以下两种方式之一：
+Trackr 默认内置旧版车来了、掌上公交两套实时公交数据源，接口地址固定为 `https://web.chelaile.net.cn` 和 `https://h5.mygolbs.com`，不提供修改内置地址的入口。在 App「我的 → 数据源」中可以直接切换车来了 / 掌上公交，或停用内置源；也可以任选以下两种自建方式之一：
 
 1. **本地 JSON 规则（无需自建服务器）**：切换到「本地规则」，导入 `.json` 规则文件或粘贴规则 JSON（协议见 [本地 JSON 规则规范 Schema v1](docs/rule-schema-v1.md)），由客户端直接请求 HTTPS 接口并完成字段映射。引擎不执行任何脚本，强制执行仅 HTTPS、静态域名白名单、导入二次确认与定位隐私审计、禁重定向、内网地址拦截等安全护栏。
 2. **标准协议服务（v1）**：部署一个实现了 [Trackr 数据源协议](docs/provider-api.md) 的 HTTPS 服务（简单 HTTP + JSON，任意语言均可实现），填写服务地址及可选访问令牌（以 `Authorization: Bearer` 发送）。
 
-保存后首页会立即按新数据源重新加载城市、附近站和收藏。数据源的数据从哪里来、是否获得授权，由使用者 / 部署者自行负责。
+选择自建数据源后，首页会立即按新数据源重新加载城市、附近站和收藏。内置数据源来自第三方公开接口，请遵守数据提供方的服务条款；自建数据源的数据从哪里来、是否获得授权，由使用者 / 部署者自行负责。
 
 ---
 
@@ -104,7 +104,7 @@ Trackr 只负责展示与追踪，**不附带任何数据源**。首次使用时
 :core:designsystem   设计系统：颜色、字体、图标、通用文案
 :core:model          领域模型（纯 Kotlin）
 :core:domain         领域逻辑：到站规则、追踪状态机、坐标换算
-:core:network        Ktor 客户端、Trackr 数据源协议客户端、本地 JSON 规则引擎、高德 Web 接口
+:core:network        Ktor 客户端、内置车来了 / 掌上公交接入、Trackr 数据源协议客户端、本地 JSON 规则引擎、高德 Web 接口
 :core:data           仓库实现、追踪会话、收藏合并、高德 Key 各槽
 :core:database       Room（trackr.db）
 :core:datastore      DataStore：设置、高德 Key、追踪会话
@@ -176,7 +176,7 @@ iosApp/              Xcode 宿主（UIKit 薄壳）和 TrackrWidgets 扩展
 
 ### 构建与发布 Release 包
 
-> GitHub Release 分发的 Android APK 不内置任何数据源和高德 Key；iOS 端暂不提供预编译 IPA，请使用 Xcode 本地构建。
+> GitHub Release 分发的 Android APK 默认内置车来了 / 掌上公交数据源，不含高德 Key；iOS 端暂不提供预编译 IPA，请使用 Xcode 本地构建。
 
 ```bash
 ./gradlew :androidApp:assembleRelease
@@ -336,7 +336,7 @@ AMAP_WEB_KEY=你的 Web 服务 Key
 
 ## ⚠️ 免责声明
 
-项目仅用于学习与技术交流。Trackr 本身不内置、不提供任何实时公交数据，也不包含针对任何特定第三方服务的接入代码；接入的数据源由用户自行部署并负责，请确保你有权使用相应数据，并遵守数据提供方的服务条款。
+项目仅用于学习与技术交流。Trackr 内置的车来了、掌上公交数据源使用第三方公开接口，请遵守数据提供方的服务条款，不要用于商业用途或高频抓取；用户自行接入的规则与服务由用户自行部署并负责，请确保你有权使用相应数据。
 
 ---
 

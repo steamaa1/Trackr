@@ -22,14 +22,20 @@ import com.trackr.core.domain.platform.ReminderAlarms
 import com.trackr.core.domain.platform.TrackingController
 import com.trackr.core.domain.platform.UpdateChecker
 import com.trackr.core.domain.tracking.TrackingEngine
+import com.trackr.core.model.DataSourceType
+import com.trackr.core.network.provider.ITransitProvider
+import com.trackr.core.network.provider.chelaile.ChelaileTransitProvider
 import com.trackr.core.network.provider.custom.CustomTransitProvider
+import com.trackr.core.network.provider.mygolbs.MygolbsTransitProvider
 import com.trackr.core.network.provider.rule.DelegatingCustomTransitProvider
 import com.trackr.core.network.provider.rule.HttpRuleUrlFetcher
 import com.trackr.core.network.provider.rule.RuleBasedTransitProvider
 import com.trackr.core.network.provider.rule.RuleUrlFetcher
 import com.trackr.core.network.remote.amap.AmapTransitApiClient
+import com.trackr.core.network.remote.chelaile.ChelaileApiClient
 import com.trackr.core.network.remote.common.createRuleHttpClient
 import com.trackr.core.network.remote.common.createTrackrHttpClient
+import com.trackr.core.network.remote.mygolbs.MygolbsApiClient
 import com.trackr.app.di.trackrModules
 import com.trackr.data.local.StorageBackend
 import com.trackr.data.location.AndroidLocationSource
@@ -79,8 +85,12 @@ val appModule: Module = module {
     single<HttpClient> { createTrackrHttpClient() } onClose { it?.close() }
     single<HttpClient>(RuleHttpClientQualifier) { createRuleHttpClient() } onClose { it?.close() }
     single<RuleUrlFetcher> { HttpRuleUrlFetcher(get(RuleHttpClientQualifier)) }
-    // 数据源：Trackr 不内置任何第三方数据源，支持标准协议 v1 与本地声明式 JSON 规则两种用户自行接入模式。
-    // 配置每次请求时现读，改完立即生效；SettingsRepository 依赖协调器，所以这里用 lambda 延迟取，避免循环依赖。
+    // 数据源：默认内置旧版车来了 / 掌上公交，另支持标准协议 v1 与本地声明式 JSON 规则两种用户自建模式。
+    // 自建源配置每次请求时现读，改完立即生效；SettingsRepository 依赖协调器，所以这里用 lambda 延迟取，避免循环依赖。
+    single { ChelaileApiClient(get()) }
+    single { MygolbsApiClient(get()) }
+    single { ChelaileTransitProvider(get()) }
+    single { MygolbsTransitProvider(get()) }
     single {
         val koin = getKoin()
         CustomTransitProvider(get()) { koin.get<SettingsRepository>().customSource.value }
@@ -93,7 +103,15 @@ val appModule: Module = module {
         val koin = getKoin()
         DelegatingCustomTransitProvider(get(), get()) { koin.get<SettingsRepository>().customSource.value }
     }
-    single { TransitProviderCoordinator(get<DelegatingCustomTransitProvider>()) }
+    single {
+        TransitProviderCoordinator(
+            mapOf<DataSourceType, ITransitProvider>(
+                DataSourceType.CHELAILE to get<ChelaileTransitProvider>(),
+                DataSourceType.MYGOLBS to get<MygolbsTransitProvider>(),
+                DataSourceType.CUSTOM to get<DelegatingCustomTransitProvider>()
+            )
+        )
+    }
     single { AmapTransitApiClient(get()) }
 
     // 本地存储：按 USE_NEW_STORE 选新（Room + DataStore，打开时先导入旧数据）或旧（SharedPreferences）

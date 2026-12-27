@@ -8,6 +8,7 @@ import com.trackr.core.data.repository.InMemoryTrackingSessionStore
 import com.trackr.core.data.repository.RealtimeRepository
 import com.trackr.core.data.repository.TrackingPoller
 import com.trackr.core.model.CustomSourceConfig
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteStationLine
 import com.trackr.core.model.TransitCity
 import com.trackr.core.network.provider.custom.CustomTransitProvider
@@ -83,7 +84,7 @@ class OldFavoriteTrackingTest {
         })
         val provider = CustomTransitProvider(client) { CustomSourceConfig(baseUrl = "https://mock.test") }
         val clock = FakeClock()
-        val settings = FakeSettingsRepository(sh)
+        val settings = FakeSettingsRepository(sh).apply { setEngineMode(EngineMode.CUSTOM) }
         val favorites = FakeFavoritesRepository(initialFavorites = listOf(favorite))
         val realtime = DefaultRealtimeRepository(
             TransitProviderCoordinator(provider), settings, favorites, FakeSearchHistoryRepository(),

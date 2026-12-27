@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextReplacement
 import com.trackr.core.designsystem.theme.TrackrTheme
 import com.trackr.core.model.ComponentSlot
 import com.trackr.core.model.ComponentStyle
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.UxProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,6 +51,7 @@ class SettingsFormThemeTest {
         val name = "示例公交数据源（市区及周边线路）"
         val host = "realtime.transit.example.org"
         val state = DataSourceUiState(
+            engineMode = EngineMode.CUSTOM,
             active = ActiveSourceUi(true, name, host),
             rules = listOf(SavedRuleUi("a", name, host, active = true, token = ""))
         )
@@ -71,6 +73,7 @@ class SettingsFormThemeTest {
     private fun checkSources(profile: UxProfile, active: String, header: String) {
         val events = mutableListOf<DataSourceEvent>()
         val state = DataSourceUiState(
+            engineMode = EngineMode.CUSTOM,
             active = ActiveSourceUi(true, "示例", "example.org"),
             rules = listOf(SavedRuleUi("a", "示例", "example.org", active = true, token = "")),
             protocolConfigured = true, protocolHost = "example.com"

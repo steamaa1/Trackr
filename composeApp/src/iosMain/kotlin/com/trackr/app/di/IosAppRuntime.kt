@@ -10,13 +10,19 @@ import com.trackr.core.database.createTrackrDatabase
 import com.trackr.core.datastore.*
 import com.trackr.core.domain.platform.*
 import com.trackr.core.network.remote.amap.AmapTransitApiClient
+import com.trackr.core.model.DataSourceType
+import com.trackr.core.network.provider.ITransitProvider
+import com.trackr.core.network.provider.chelaile.ChelaileTransitProvider
 import com.trackr.core.network.provider.custom.CustomTransitProvider
+import com.trackr.core.network.provider.mygolbs.MygolbsTransitProvider
 import com.trackr.core.network.provider.rule.DelegatingCustomTransitProvider
 import com.trackr.core.network.provider.rule.HttpRuleUrlFetcher
 import com.trackr.core.network.provider.rule.RuleBasedTransitProvider
 import com.trackr.core.network.provider.rule.RuleUrlFetcher
+import com.trackr.core.network.remote.chelaile.ChelaileApiClient
 import com.trackr.core.network.remote.common.createRuleHttpClient
 import com.trackr.core.network.remote.common.createTrackrHttpClient
+import com.trackr.core.network.remote.mygolbs.MygolbsApiClient
 import com.trackr.data.repository.IRouteGroupRepository
 import com.trackr.data.repository.IScheduledReminderRepository
 import kotlinx.coroutines.*
@@ -75,13 +81,17 @@ internal class IosAppRuntime(val module: Module, val resolveFavorite: (String) -
                             DataStoreAmapKeyStore(createPreferencesDataStore("$privateDir/trackr_amap_keys.preferences_pb", scope)), writer, defaults
                         )
                         val locationStore = IosUserLocationStore()
-                        // Trackr 不内置任何数据源：支持标准协议 v1 与本地 JSON 规则两种用户自行接入模式（配置每次请求现读）
+                        // 默认内置旧版车来了 / 掌上公交，另支持标准协议 v1 与本地 JSON 规则两种用户自建模式（自建配置每次请求现读）
                         val readConfig = { settings.customSource.value }
                         val coordinator = TransitProviderCoordinator(
-                            DelegatingCustomTransitProvider(
-                                protocolProvider = CustomTransitProvider(http, readConfig),
-                                ruleProvider = RuleBasedTransitProvider(ruleHttp, readConfig),
-                                configProvider = readConfig
+                            mapOf<DataSourceType, ITransitProvider>(
+                                DataSourceType.CHELAILE to ChelaileTransitProvider(ChelaileApiClient(http)),
+                                DataSourceType.MYGOLBS to MygolbsTransitProvider(MygolbsApiClient(http)),
+                                DataSourceType.CUSTOM to DelegatingCustomTransitProvider(
+                                    protocolProvider = CustomTransitProvider(http, readConfig),
+                                    ruleProvider = RuleBasedTransitProvider(ruleHttp, readConfig),
+                                    configProvider = readConfig
+                                )
                             )
                         )
                         val tracking = DefaultTrackingRepository(

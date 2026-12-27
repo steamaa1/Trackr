@@ -2,6 +2,7 @@ package com.trackr.ui.screens.me
 
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.SavedRule
 import com.trackr.core.model.TransitCity
 import com.trackr.core.testing.FakeRealtimeRepository
@@ -34,7 +35,7 @@ class DataSourceSwitcherTest {
     @BeforeTest
     fun setup() {
         main.install()
-        settings = FakeSettingsRepository()
+        settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) }
         notices = MeNotices()
     }
 
@@ -182,5 +183,34 @@ class DataSourceSwitcherTest {
         testScheduler.advanceUntilIdle()
 
         assertEquals("莆田市", settings.selectedCity.value.cityId)
+    }
+
+    @Test
+    fun switchingToBuiltin_keepsCustomConfig_activateSwitchesBack() = runTest(main.dispatcher) {
+        val rule = ruleSource("a", "示例规则")
+        settings.setCustomSource(rule)
+        settings.selectCity(TransitCity(cityId = "300", cityName = "莆田市", mygolbsCityCode = "350300"))
+        val realtime = FakeRealtimeRepository().apply {
+            supportedCitiesResult = Result.success(listOf(TransitCity(cityId = "莆田市", cityName = "莆田", mygolbsCityCode = "350300")))
+        }
+        val switcher = switcher(realtime)
+
+        switcher.selectMode(EngineMode.CHELAILE)
+        testScheduler.advanceUntilIdle()
+        assertEquals(EngineMode.CHELAILE, settings.engineMode.value)
+        assertEquals("a", settings.customSource.value.ruleDigest)
+
+        // 内置模式时保存自建配置的附属改动，不抢走当前模式
+        switcher.save(rule.copy(token = "changed"))
+        assertEquals(EngineMode.CHELAILE, settings.engineMode.value)
+
+        switcher.activate(rule.copy(token = "again"))
+        testScheduler.advanceUntilIdle()
+        assertEquals(EngineMode.CUSTOM, settings.engineMode.value)
+        assertEquals("again", settings.customSource.value.token)
+
+        switcher.selectMode(EngineMode.NONE)
+        assertEquals(EngineMode.NONE, settings.engineMode.value)
+        assertEquals("again", settings.customSource.value.token)
     }
 }

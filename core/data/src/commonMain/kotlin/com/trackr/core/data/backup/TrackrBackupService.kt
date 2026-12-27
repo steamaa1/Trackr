@@ -4,6 +4,7 @@ import com.trackr.core.data.repository.FavoritesRepository
 import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.domain.platform.ReminderAlarms
 import com.trackr.core.model.CustomSourceConfig
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteItem
 import com.trackr.core.model.FavoriteItemRecord
 import com.trackr.core.model.FavoriteItemType
@@ -41,6 +42,7 @@ class TrackrBackupService(
         } else {
             null
         }
+        val dataSourceMode = if (options.includeDataSource) settings.engineMode.value else null
 
         val favoritesBackup = if (options.includeFavorites) {
             val items = favorites.favoriteItems.value.map { item ->
@@ -82,7 +84,7 @@ class TrackrBackupService(
             null
         }
 
-        val selectedCity = if (options.includePreferences || dataSource != null) {
+        val selectedCity = if (options.includePreferences || dataSource != null || dataSourceMode != null) {
             if (settings.hasSavedCity.value) settings.selectedCity.value else null
         } else {
             null
@@ -117,6 +119,7 @@ class TrackrBackupService(
             exportedAtMillis = now(),
             appVersion = appVersion,
             dataSource = dataSource,
+            engineMode = dataSourceMode,
             selectedCity = selectedCity,
             favorites = favoritesBackup,
             reminders = remindersBackup,
@@ -137,19 +140,43 @@ class TrackrBackupService(
         var restoredRemindersCount = 0
         var restoredPreferences = false
 
-        // 1. 数据源
+        // 1. 数据源与模式
         val incomingSource = backup.dataSource
-        if (options.restoreDataSource && incomingSource != null) {
-            val hasUsefulSource = incomingSource.isConfigured || incomingSource.ruleLibrary.isNotEmpty()
-            if (hasUsefulSource) {
-                val target = if (replace) {
-                    incomingSource.copy(savedRules = incomingSource.ruleLibrary)
-                } else {
-                    mergeDataSource(current = settings.customSource.value, incoming = incomingSource)
-                }
-                settings.setCustomSource(target)
-                restoredDataSource = true
+        if (options.restoreDataSource) {
+            val currentMode = settings.engineMode.value
+            val currentSource = settings.customSource.value
+            val currentActive = when (currentMode) {
+                EngineMode.CHELAILE, EngineMode.MYGOLBS -> true
+                EngineMode.NONE -> false
+                EngineMode.CUSTOM -> currentSource.isConfigured
             }
+            val hasUsefulSource = incomingSource != null &&
+                (incomingSource.isConfigured || incomingSource.ruleLibrary.isNotEmpty())
+            var targetSource: CustomSourceConfig? = null
+            var targetMode: EngineMode? = null
+            if (replace) {
+                if (incomingSource != null && hasUsefulSource) {
+                    targetSource = incomingSource.copy(savedRules = incomingSource.ruleLibrary)
+                }
+                targetMode = when {
+                    backup.engineMode != null -> backup.engineMode
+                    targetSource != null -> EngineMode.CUSTOM
+                    else -> null
+                }
+            } else {
+                if (incomingSource != null && hasUsefulSource) {
+                    targetSource = mergeDataSource(current = currentSource, incoming = incomingSource)
+                }
+                val effectiveSource = targetSource ?: currentSource
+                targetMode = when {
+                    backup.engineMode != null && !currentActive -> backup.engineMode
+                    backup.engineMode == null && !currentActive && effectiveSource.isConfigured -> EngineMode.CUSTOM
+                    else -> null
+                }
+            }
+            if (targetSource != null) settings.setCustomSource(targetSource)
+            if (targetMode != null) settings.setEngineMode(targetMode)
+            restoredDataSource = targetSource != null || targetMode != null
         }
 
         // 2. 收藏与分组

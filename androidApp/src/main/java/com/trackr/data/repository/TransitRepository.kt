@@ -291,7 +291,8 @@ class TransitRepository(
         writer.enqueue { store.saveFontScalePromptDismissed(true) }
     }
 
-    private fun loadInitialEngineMode(): EngineMode = EngineMode.fromName(initial.engineMode)
+    private fun loadInitialEngineMode(): EngineMode =
+        EngineMode.resolveStored(initial.engineMode, initial.customSourceJson != null)
 
     override fun setEngineMode(mode: EngineMode) {
         _engineMode.value = mode

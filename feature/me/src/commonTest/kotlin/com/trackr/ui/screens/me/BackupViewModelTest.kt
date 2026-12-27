@@ -6,6 +6,7 @@ import com.trackr.core.data.backup.TrackrBackupCodec
 import com.trackr.core.data.backup.TrackrBackupService
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteGroup
 import com.trackr.core.model.FavoriteStation
 import com.trackr.core.model.FavoriteStationLine
@@ -161,6 +162,7 @@ class BackupViewModelTest {
         viewModel.onEvent(BackupEvent.ConfirmRestore)
         advanceUntilIdle()
 
+        assertEquals(EngineMode.CUSTOM, settings.engineMode.value)
         assertEquals("d-test", settings.customSource.value.ruleDigest)
         assertEquals("北京", settings.selectedCity.value.cityName)
         assertEquals(listOf("bj_st"), favorites.favoriteStations.value.map { it.id })

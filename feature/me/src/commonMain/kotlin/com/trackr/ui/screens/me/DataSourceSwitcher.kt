@@ -5,6 +5,7 @@ import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.data.repository.UserLocationStore
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.TransitCity
 import com.trackr.core.model.findSameCity
 import com.trackr.core.network.provider.rule.RuleInspection
@@ -18,9 +19,9 @@ import kotlinx.coroutines.launch
 /**
  * 写入数据源配置（Koin single，「数据源」页和「导入规则」页共用）。
  *
- * 换成了另一个数据源（另一份规则 / 另一个服务）时，各数据源的城市 id 写法不同，已选城市原样带过去会什么都查不到：
- * 按新城市表把它换成同一个城市，对不上就提示用户重选。等城市表要发请求，所以用自己的 [scope] 跑，
- * 用户保存完马上返回、页面的 ViewModel 没了也照样做完。
+ * 换成了另一个数据源（内置源、另一份规则 / 另一个服务）时，各数据源的城市 id 写法不同，
+ * 已选城市原样带过去会什么都查不到：按新城市表把它换成同一个城市，对不上就提示用户重选。
+ * 等城市表要发请求，所以用自己的 [scope] 跑，用户保存完马上返回、页面的 ViewModel 没了也照样做完。
  *
  * @param realtime 换数据源后拉新城市表用；没有就不对（测试）
  * @param userLocationStore 用户还没选过城市时，按最近一次定位选城市（和首页自动切城市一致）
@@ -34,34 +35,70 @@ class DataSourceSwitcher(
 ) {
 
     val customSource: StateFlow<CustomSourceConfig> get() = settings.customSource
+    val engineMode: StateFlow<EngineMode> get() = settings.engineMode
 
-    /** 当前配置（页面按它算出新配置再交回 [save]） */
+    /** 当前配置（页面按它算出新配置再交回 [save] / [activate]） */
     val current: CustomSourceConfig get() = settings.customSource.value
 
     /** 调用方已完成规则校验和域名确认。规则库满时仍允许重新启用已有规则。 */
     fun saveApprovedRule(json: String, inspection: RuleInspection, token: String): Boolean {
         val source = current
         if (isLibraryFull(source, inspection)) return false
-        save(approvedRuleSource(source, token, json, inspection))
+        activate(approvedRuleSource(source, token, json, inspection))
         return true
     }
 
+    /**
+     * 只保存自建源配置，不改变当前模式。
+     * 当前正在用自建源时，如果换了规则 / 地址，仍按新城市表迁移已选城市。
+     */
     fun save(config: CustomSourceConfig) {
-        val before = settings.customSource.value
+        val beforeMode = settings.engineMode.value
+        val beforeConfig = settings.customSource.value
+        val beforeIdentity = selectionIdentity(beforeMode, beforeConfig)
         settings.setCustomSource(config)
+        if (beforeMode != EngineMode.CUSTOM || !config.isConfigured) return
+        if (beforeIdentity == selectionIdentity(EngineMode.CUSTOM, config)) return
+        scheduleCityRemap(beforeIdentity)
+    }
+
+    /** 保存自建源并切换为自定义模式（启用规则 / 自建服务）。 */
+    fun activate(config: CustomSourceConfig) {
+        val beforeIdentity = selectionIdentity(settings.engineMode.value, settings.customSource.value)
+        settings.setCustomSource(config)
+        if (settings.engineMode.value != EngineMode.CUSTOM) settings.setEngineMode(EngineMode.CUSTOM)
+        if (!config.isConfigured) return
+        if (beforeIdentity == selectionIdentity(EngineMode.CUSTOM, config)) return
+        scheduleCityRemap(beforeIdentity)
+    }
+
+    /** 切换到内置数据源（车来了 / 掌上公交），保留自建源配置；切到 [EngineMode.NONE] 表示停用内置源。 */
+    fun selectMode(mode: EngineMode) {
+        require(mode != EngineMode.CUSTOM) { "自定义数据源请通过 save / activate 启用" }
+        val beforeIdentity = selectionIdentity(settings.engineMode.value, settings.customSource.value)
+        if (settings.engineMode.value == mode) return
+        settings.setEngineMode(mode)
+        if (mode == EngineMode.NONE) return
+        scheduleCityRemap(beforeIdentity)
+    }
+
+    private fun scheduleCityRemap(expectedBeforeIdentity: String) {
         val repo = realtime ?: return
-        if (!config.isConfigured || sourceIdentity(before) == sourceIdentity(config)) return
+        val targetIdentity = selectionIdentity(settings.engineMode.value, settings.customSource.value)
+        if (expectedBeforeIdentity == targetIdentity) return
         scope.launch {
             val cities = repo.getSupportedCities(forceRefresh = true).getOrNull().orEmpty()
             // 等城市表回来时用户又改了数据源：交给那一次去对
-            if (sourceIdentity(settings.customSource.value) != sourceIdentity(config) || cities.isEmpty()) return@launch
+            if (selectionIdentity(settings.engineMode.value, settings.customSource.value) != targetIdentity || cities.isEmpty()) {
+                return@launch
+            }
             val selected = settings.selectedCity.value
             // 还没选过城市（用的是默认城市）：首页只在这时按定位自动切城市，而 selectCity 会把它标成选过；
-            // 所以先按定位找所在城市，找不到再按默认城市对，免得新用户导入规则后被钉在默认城市上
+            // 所以先按定位找所在城市，找不到再按默认城市对，免得新用户切换数据源后被钉在默认城市上
             val located = if (!settings.hasSavedCity.value) locatedCity(repo, cities) else null
             val matched = located ?: cities.findSameCity(selected)
             when {
-                matched == null -> notices.post("新数据源里没有「${selected.cityName}」，请在首页重新选择城市")
+                matched == null -> notices.post("新数据源里没有「" + selected.cityName + "」，请在首页重新选择城市")
                 matched != selected -> settings.selectCity(matched)
             }
         }
@@ -78,10 +115,15 @@ class DataSourceSwitcher(
         return cities.findSameCity(resolved)
     }
 
-    /** 数据源的身份：模式 + 规则摘要或服务地址；只改令牌不算换数据源 */
-    private fun sourceIdentity(config: CustomSourceConfig): String = when (config.mode) {
-        CustomSourceMode.PROTOCOL_V1 -> "v1:${config.normalizedBaseUrl}"
-        CustomSourceMode.LOCAL_RULE -> "rule:${config.ruleDigest}"
+    /** 当前选中的身份：内置 / 未启用看模式，自定义看规则摘要或服务地址；只改令牌不算换数据源 */
+    private fun selectionIdentity(mode: EngineMode, config: CustomSourceConfig): String = when (mode) {
+        EngineMode.CUSTOM -> "CUSTOM:" + customIdentity(config)
+        EngineMode.CHELAILE, EngineMode.MYGOLBS, EngineMode.NONE -> mode.name
+    }
+
+    private fun customIdentity(config: CustomSourceConfig): String = when (config.mode) {
+        CustomSourceMode.PROTOCOL_V1 -> "v1:" + config.normalizedBaseUrl
+        CustomSourceMode.LOCAL_RULE -> "rule:" + config.ruleDigest
     }
 }
 

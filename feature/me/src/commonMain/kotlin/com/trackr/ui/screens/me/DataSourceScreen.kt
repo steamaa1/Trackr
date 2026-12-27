@@ -70,6 +70,7 @@ import com.trackr.core.designsystem.resources.ic_check
 import com.trackr.core.designsystem.resources.ic_chevron_right
 import com.trackr.core.designsystem.resources.ic_plus
 import com.trackr.core.designsystem.theme.TrackrTheme
+import com.trackr.core.model.EngineMode
 import com.trackr.feature.me.resources.Res as MeRes
 import com.trackr.feature.me.resources.me_data_source
 import org.jetbrains.compose.resources.stringResource
@@ -77,9 +78,10 @@ import org.jetbrains.compose.resources.vectorResource
 
 /**
  * 「数据源」统一列表页（08C）：
- * - 本地 JSON 规则与自建服务一视同仁，统一呈现为数据源列表；
- * - 当前在用的数据源置顶为主卡，直接提供「停用」与「查看详情」；
- * - 其余已添加的数据源列于下方，点左侧圆点一键切换，点卡片进入详情页；
+ * - 顶部固定展示旧版内置的车来了 / 掌上公交，可直接切换或停用；
+ * - 本地 JSON 规则与自建服务统一呈现为自建数据源列表；
+ * - 当前在用的自建数据源置顶为主卡，直接提供「停用」与「查看详情」；
+ * - 其余已添加的自建数据源列于下方，点左侧圆点一键切换，点卡片进入详情页；
  * - 底部悬浮统一主按钮「添加数据源」。
  */
 @Composable
@@ -90,11 +92,14 @@ fun DataSourceScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
+    var confirmDisableBuiltin by rememberSaveable { mutableStateOf<String?>(null) }
 
     val totalCount = state.rules.size + if (state.protocolConfigured) 1 else 0
     val activeRule = state.rules.firstOrNull { it.active }
     val inactiveRules = state.rules.filterNot { it.active }
     val showInactiveProtocol = state.protocolConfigured && !state.protocolInUse
+    val hasActiveSource = state.engineMode == EngineMode.CHELAILE ||
+        state.engineMode == EngineMode.MYGOLBS || state.active != null
 
     Scaffold(
         modifier = modifier,
@@ -142,7 +147,37 @@ fun DataSourceScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. 当前使用中的数据源
+            // 0. 内置数据源（旧版车来了 / 掌上公交，地址固定）
+            item(key = "builtin_header") {
+                TrackrTheme.kit.settingsRows.Render(classic = {
+                    Text(
+                        "内置数据源",
+                        modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant
+                    )
+                }, bento = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        InstrumentLabel("BUILT-IN · 内置数据源", size = 11)
+                        InstrumentLabel("固定地址", size = 10)
+                    }
+                })
+            }
+            items(items = BUILTIN_MODES, key = { "builtin_" + it.name }) { builtinMode ->
+                BuiltinSourceTile(
+                    mode = builtinMode,
+                    active = state.engineMode == builtinMode,
+                    subtitle = builtinHost(builtinMode),
+                    onSelect = { onEvent(DataSourceEvent.UseBuiltin(builtinMode)) },
+                    onStop = { confirmDisableBuiltin = builtinMode.name }
+                )
+            }
+
+            // 1. 当前使用中的自建数据源
             if (activeRule != null) {
                 item(key = "active_rule_${activeRule.digest}") {
                     ActiveSourceHeroTile(
@@ -172,9 +207,9 @@ fun DataSourceScreen(
             } else if (totalCount == 0) {
                 item(key = "empty_sources") {
                     SettingsFormGroup(padding = 20, gap = 8) {
-                        Text("还没有添加数据源", style = MaterialTheme.typography.titleMedium)
+                        Text("还没有添加自建数据源", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "点击下方「添加数据源」，导入本地 JSON 规则或连接自建 Trackr Protocol v1 服务即可查车。",
+                            text = "上方内置数据源可直接使用；也可以点击下方「添加数据源」，导入本地 JSON 规则或连接自建 Trackr Protocol v1 服务。",
                             fontSize = 13.sp,
                             lineHeight = 19.sp,
                             color = colors.onSurfaceVariant
@@ -200,7 +235,7 @@ fun DataSourceScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             InstrumentLabel(
-                                text = if (state.active != null) "OTHER SOURCES · 已添加" else "SOURCES · 已添加",
+                                text = if (hasActiveSource) "OTHER SOURCES · 已添加" else "SOURCES · 已添加",
                                 size = 11
                             )
                             InstrumentLabel("点圆点切换 · 点卡片看详情", size = 10)
@@ -238,13 +273,28 @@ fun DataSourceScreen(
             // 3. 合规说明
             item(key = "disclaimer") {
                 Text(
-                    text = "Trackr 不内置公交数据源。\n数据来源与合规性由你自行负责。",
+                    text = "内置数据源使用第三方公开接口，请遵守数据提供方服务条款；自建规则与服务的合规性由你自行负责。",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                 )
             }
         }
+    }
+
+    val builtinToStop = confirmDisableBuiltin?.let { name -> BUILTIN_MODES.firstOrNull { it.name == name } }
+    if (builtinToStop != null) {
+        ConfirmDialog(
+            title = "停用数据源？",
+            text = "停用内置的「" + builtinToStop.displayName + "」后查不了实时公交；自建规则与服务的配置会保留，随时可以再选。",
+            confirmLabel = "停用",
+            destructive = true,
+            onConfirm = {
+                onEvent(DataSourceEvent.DisableBuiltin)
+                confirmDisableBuiltin = null
+            },
+            onDismiss = { confirmDisableBuiltin = null }
+        )
     }
 
     val activeToStop = state.active
@@ -264,6 +314,96 @@ fun DataSourceScreen(
             onDismiss = { confirmDisconnect = false }
         )
     }
+}
+
+private val BUILTIN_MODES = listOf(EngineMode.CHELAILE, EngineMode.MYGOLBS)
+
+private fun builtinHost(mode: EngineMode): String = when (mode) {
+    EngineMode.CHELAILE -> "web.chelaile.net.cn"
+    EngineMode.MYGOLBS -> "h5.mygolbs.com"
+    else -> ""
+}
+
+@Composable
+private fun BuiltinSourceTile(
+    mode: EngineMode,
+    active: Boolean,
+    subtitle: String,
+    onSelect: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val key = mode.name.lowercase()
+    val rowTag = "builtin_" + key
+    val switchTag = "switch_builtin_" + key
+    val stopTag = "btn_disable_builtin_" + key
+    TrackrTheme.kit.settingsRows.Render(classic = {
+        ListItem(
+            onClick = onSelect,
+            modifier = Modifier.clip(MaterialTheme.shapes.large).testTag(rowTag),
+            colors = ListItemDefaults.colors(
+                containerColor = if (active) colors.secondaryContainer else colors.surfaceContainer
+            ),
+            supportingContent = { Text(subtitle) },
+            overlineContent = { Text(if (active) "使用中 · 内置" else "内置") },
+            leadingContent = {
+                RadioButton(selected = active, onClick = onSelect, modifier = Modifier.testTag(switchTag))
+            },
+            trailingContent = {
+                if (active) {
+                    TextButton(onClick = onStop, modifier = Modifier.testTag(stopTag)) {
+                        Text("停用")
+                    }
+                }
+            }
+        ) { Text(mode.displayName) }
+    }, bento = {
+        DashTile(
+            modifier = Modifier.testTag(rowTag),
+            color = if (active) colors.secondaryContainer else colors.surfaceContainer,
+            padding = 12,
+            gap = 6,
+            onClick = if (active) null else onSelect
+        ) {
+            DashRow {
+                RadioButton(selected = active, onClick = onSelect, modifier = Modifier.testTag(switchTag))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = mode.displayName,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (active) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.primaryContainer)
+                            .clickable(onClick = onStop)
+                            .testTag(stopTag)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        InstrumentLabel("停用", color = colors.onPrimaryContainer, size = 10)
+                    }
+                } else {
+                    DashChip(label = "内置", background = colors.background, ink = colors.onSurfaceVariant, size = 9)
+                }
+            }
+        }
+    })
 }
 
 @Composable

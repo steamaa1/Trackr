@@ -11,11 +11,13 @@ import kotlinx.serialization.encoding.Encoder
 /**
  * 数据源标识。
  *
- * Trackr 不内置任何第三方实时公交数据源，只有「用户自行接入」这一种（见 [CustomSourceConfig]）。
+ * 内置旧版车来了、掌上公交两个实时公交数据源，自建协议与本地规则统一记作 [CUSTOM]。
  * 旧版本存下来的其他数据源名读出来一律当作 [CUSTOM]。
  */
 @Serializable(with = DataSourceTypeSerializer::class)
 enum class DataSourceType(val displayName: String) {
+    CHELAILE("车来了"),
+    MYGOLBS("掌上公交"),
     CUSTOM("自定义数据源");
 
     companion object {
@@ -25,15 +27,29 @@ enum class DataSourceType(val displayName: String) {
 }
 
 /**
- * 引擎运行模式。只剩用户自行接入的数据源一种；保留这个类型是为了不动存储格式和调用方签名。
+ * 引擎运行模式：内置车来了 / 掌上公交、用户自行接入，或未启用。
  */
 @Serializable(with = EngineModeSerializer::class)
 enum class EngineMode(val displayName: String, val shortLabel: String) {
-    CUSTOM("自定义数据源", "自定义");
+    CHELAILE("车来了", "车来了"),
+    MYGOLBS("掌上公交", "掌上公交"),
+    CUSTOM("自定义数据源", "自定义"),
+    NONE("未启用", "未启用");
 
     companion object {
         /** 按名字解析；认不出的（含旧版本的数据源名）都当 [CUSTOM] */
         fun fromName(name: String?): EngineMode = entries.firstOrNull { it.name == name } ?: CUSTOM
+
+        /**
+         * 读取已存配置时的初始模式：
+         * - 存过内置模式或未启用：直接沿用；
+         * - 其他情况（自定义、空或认不出）：有自建配置记录（含停用后的空记录）就是自定义，否则新安装默认车来了。
+         */
+        fun resolveStored(storedName: String?, hasCustomSourceRecord: Boolean): EngineMode {
+            val stored = entries.firstOrNull { it.name == storedName }
+            if (stored == CHELAILE || stored == MYGOLBS || stored == NONE) return stored
+            return if (hasCustomSourceRecord) CUSTOM else CHELAILE
+        }
     }
 }
 

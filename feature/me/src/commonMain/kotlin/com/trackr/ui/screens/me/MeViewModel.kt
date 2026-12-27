@@ -7,6 +7,7 @@ import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.domain.platform.BoardingTraceLog
 import com.trackr.core.domain.platform.LocationSource
 import com.trackr.core.model.CustomSourceConfig
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.TransitCodeProvider
 import com.trackr.core.model.RailMode
 import com.trackr.core.model.ThemeMode
@@ -38,7 +39,9 @@ import kotlinx.coroutines.launch
  * @param elderMode 长辈版开关（`SettingsRepository.uiMode` 是不是 Elder）
  */
 data class MeUiState(
-    /** 用户自行接入的数据源；Trackr 不内置任何数据源 */
+    /** 当前数据源模式：内置车来了 / 掌上公交、自建或未启用 */
+    val engineMode: EngineMode = EngineMode.CHELAILE,
+    /** 用户自行接入的数据源配置（内置模式下仍保留，切换回来可继续用） */
     val customSource: CustomSourceConfig = CustomSourceConfig(),
     val preferredTransitCode: TransitCodeProvider = TransitCodeProvider.ASK_ALWAYS,
     val showTransitCodeButton: Boolean = true,
@@ -133,6 +136,7 @@ class MeViewModel(
         .combine(settings.uiMode) { part, mode -> part.copy(elderMode = mode == UiMode.Elder) }
         .combine(settings.railMode) { part, mode -> part.copy(railMode = mode) }
         .combine(settings.themeMode) { part, mode -> part.copy(themeMode = mode) }
+        .combine(settings.engineMode) { part, mode -> part.copy(engineMode = mode) }
 
     private val mapKeyStatus = combine(amapKeys.hasMapKey, amapKeys.canShowMap) { has, canShow ->
         amapKeyStatusText(has, canShow)
@@ -160,7 +164,8 @@ class MeViewModel(
                 settings.railMode.value,
                 settings.autoStopAfterBoarding.value,
                 settings.themeMode.value,
-                settings.voiceAlerts.value
+                settings.voiceAlerts.value,
+                settings.engineMode.value
             ),
             PlatformStatus(liveUpdateStatus.value, notificationHealthStatus.value, backgroundLocationGranted.value),
             amapKeyStatusText(amapKeys.hasMapKey.value, amapKeys.canShowMap.value),
@@ -217,6 +222,7 @@ class MeViewModel(
         keyStatus: String,
         messages: List<UserMessage>
     ) = MeUiState(
+        engineMode = part.engineMode,
         customSource = part.customSource,
         preferredTransitCode = part.transitCode,
         showTransitCodeButton = part.showTransitCodeButton,
@@ -256,6 +262,7 @@ class MeViewModel(
         val railMode: RailMode = RailMode.Horizontal,
         val autoStopAfterBoarding: Boolean = true,
         val themeMode: ThemeMode = ThemeMode.System,
-        val voiceAlerts: Boolean = false
+        val voiceAlerts: Boolean = false,
+        val engineMode: EngineMode = EngineMode.CHELAILE
     )
 }

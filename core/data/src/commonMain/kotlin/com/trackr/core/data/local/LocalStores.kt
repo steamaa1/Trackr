@@ -30,7 +30,7 @@ import kotlinx.coroutines.sync.withLock
 data class TransitLocalSnapshot(
     /** 当前城市（TransitCity 的 JSON）；为 null 表示从没选过城市 */
     val selectedCityJson: String? = null,
-    /** 数据源模式（`EngineMode` 的名字）；只剩用户自行接入一种 */
+    /** 数据源模式（`EngineMode` 的名字）：内置车来了 / 掌上公交、自建或未启用 */
     val engineMode: String? = null,
     /** 用户自行接入的数据源配置（`CustomSourceConfig` 的 JSON）；没存过为 null */
     val customSourceJson: String? = null,

@@ -5,6 +5,7 @@ import com.trackr.core.domain.platform.MonotonicClock
 import com.trackr.core.model.BusLineDetail
 import com.trackr.core.model.BusLineDirection
 import com.trackr.core.model.DataSourceType
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteItem
 import com.trackr.core.model.FavoriteStation
 import com.trackr.core.model.LineTimetable
@@ -82,7 +83,7 @@ class FavoriteStationRealtimeTest {
 
     private fun repositoryWith(provider: StopProvider, favorites: FakeFavoritesRepository) = DefaultRealtimeRepository(
         coordinator = TransitProviderCoordinator(provider),
-        settings = FakeSettingsRepository(),
+        settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
         favoritesRepository = favorites,
         searchHistory = FakeSearchHistoryRepository(),
         userLocation = { null },

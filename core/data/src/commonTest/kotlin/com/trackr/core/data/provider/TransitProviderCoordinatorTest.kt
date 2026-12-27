@@ -4,6 +4,7 @@ import com.trackr.core.model.BusLineDetail
 import com.trackr.core.model.BusLineDirection
 import com.trackr.core.model.BusLineSummary
 import com.trackr.core.model.DataSourceType
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.LineTimetable
 import com.trackr.core.model.NearbyStop
 import com.trackr.core.model.TransitCity
@@ -114,13 +115,58 @@ class TransitProviderCoordinatorTest {
         assertTrue(coordinator.unreachableCities(listOf(city)).isEmpty())
     }
 
-    private class FakeProvider : ITransitProvider {
+    @Test
+    fun builtInMode_mergesCities_routesBySelectedSource_andCustomModeDoesNotTouchBuiltIns() = runTest {
+        val chelaile = FakeProvider(DataSourceType.CHELAILE).apply {
+            cities = listOf(TransitCity(cityId = "cl-sh", cityName = "上海", mygolbsCityCode = "310100"))
+            searchResult = TransitSearchResult(keyword = "q", lines = listOf(summary("车来了1")))
+        }
+        val mygolbs = FakeProvider(DataSourceType.MYGOLBS).apply {
+            cities = listOf(
+                TransitCity(cityId = "", cityName = "上海", mygolbsCityCode = "310100"),
+                TransitCity(cityId = "", cityName = "莆田", mygolbsCityCode = "350300")
+            )
+            searchResult = TransitSearchResult(keyword = "q", lines = listOf(summary("掌上1")))
+        }
+        val custom = FakeProvider(DataSourceType.CUSTOM).apply {
+            cities = listOf(TransitCity(cityId = "custom", cityName = "上海", mygolbsCityCode = "310100"))
+            searchResult = TransitSearchResult(keyword = "q", lines = listOf(summary("自建1")))
+        }
+        val coordinator = TransitProviderCoordinator(
+            mapOf(
+                DataSourceType.CHELAILE to chelaile,
+                DataSourceType.MYGOLBS to mygolbs,
+                DataSourceType.CUSTOM to custom
+            )
+        )
+
+        val builtInCities = coordinator.getSupportedCities(mode = EngineMode.CHELAILE)
+        assertEquals(listOf("上海", "莆田"), builtInCities.map { it.cityName })
+        assertEquals("车来了1", coordinator.search(city, "q", mode = EngineMode.CHELAILE).lines.single().name)
+        assertEquals("掌上1", coordinator.search(city, "q", mode = EngineMode.MYGOLBS).lines.single().name)
+        assertEquals("自建1", coordinator.search(city, "q", mode = EngineMode.CUSTOM).lines.single().name)
+        assertTrue(coordinator.search(city, "q", mode = EngineMode.NONE).lines.isEmpty())
+        assertTrue(coordinator.getSupportedCities(mode = EngineMode.NONE).isEmpty())
+
+        // 内置模式按来源路由到对应内置源；自定义模式不请求内置源
+        val request = LineDetailRequest(lineId = "mg:1", source = DataSourceType.MYGOLBS, lineNameHint = "掌上1")
+        coordinator.getLineDetail(city, request, mode = EngineMode.CHELAILE)
+        assertEquals(1, mygolbs.lineDetailCalls)
+        assertEquals(0, custom.lineDetailCalls)
+        coordinator.getLineDetail(city, request, mode = EngineMode.CUSTOM)
+        assertEquals(1, custom.lineDetailCalls)
+        assertEquals(1, mygolbs.lineDetailCalls)
+    }
+
+    private class FakeProvider(
         override val sourceType: DataSourceType = DataSourceType.CUSTOM
+    ) : ITransitProvider {
         var cacheKeyValue = ""
         override val cacheKey: String get() = cacheKeyValue
         var cities: List<TransitCity> = emptyList()
         var searchResult = TransitSearchResult(keyword = "")
         var fail = false
+        var lineDetailCalls = 0
 
         private fun check() {
             if (fail) throw RuntimeException("boom")
@@ -138,7 +184,20 @@ class TransitProviderCoordinatorTest {
         override suspend fun getNearbyStops(city: TransitCity, wgsLat: Double, wgsLng: Double, limit: Int): List<NearbyStop> =
             emptyList<NearbyStop>().also { check() }
         override suspend fun getStopDetail(city: TransitCity, request: StopDetailRequest): List<NearbyStop> = emptyList()
-        override suspend fun getLineDetail(city: TransitCity, request: LineDetailRequest): BusLineDetail = error("unused")
+        override suspend fun getLineDetail(city: TransitCity, request: LineDetailRequest): BusLineDetail {
+            lineDetailCalls++
+            return BusLineDetail(
+                line = BusLineDirection(
+                    lineId = request.lineId,
+                    name = request.lineNameHint.ifBlank { request.lineId },
+                    startStop = "A",
+                    endStop = "B",
+                    source = sourceType
+                ),
+                stops = emptyList(),
+                buses = emptyList()
+            )
+        }
         override suspend fun getTimetable(city: TransitCity, line: BusLineDirection, atTimeHHMM: String?): LineTimetable =
             error("unused")
     }

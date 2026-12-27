@@ -290,7 +290,7 @@ class RuleImportViewModel(
         val token = state.protocolToken.trim()
         val candidate = CustomSourceConfig(mode = CustomSourceMode.PROTOCOL_V1, baseUrl = url, token = token)
         if (!candidate.isConfigured) return
-        switcher.save(saveProtocolSource(switcher.current, url, token))
+        switcher.activate(saveProtocolSource(switcher.current, url, token))
         notices.post("已切换到自建服务 ${protocolHost(url)}")
         input.update { it.copy(closed = true) }
     }

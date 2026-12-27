@@ -1,6 +1,7 @@
 package com.trackr.core.data.backup
 
 import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.TrackrBackup
 
 /** 导出备份时的勾选范围 */
@@ -59,15 +60,26 @@ data class BackupSummary(
     companion object {
         fun from(backup: TrackrBackup): BackupSummary {
             val source = backup.dataSource
-            val hasSource = source != null && (source.isConfigured || source.ruleLibrary.isNotEmpty())
+            val mode = backup.engineMode
+            val hasCustomSource = source != null && (source.isConfigured || source.ruleLibrary.isNotEmpty())
+            val builtInMode = mode == EngineMode.CHELAILE || mode == EngineMode.MYGOLBS
+            val hasSource = builtInMode || hasCustomSource
             val rules = source?.ruleLibrary.orEmpty()
             val activeLabel = when {
+                mode == EngineMode.CHELAILE -> EngineMode.CHELAILE.displayName
+                mode == EngineMode.MYGOLBS -> EngineMode.MYGOLBS.displayName
+                mode == EngineMode.NONE -> null
                 source == null || !source.isConfigured -> null
                 source.mode == CustomSourceMode.LOCAL_RULE ->
                     source.ruleName.ifBlank { "本地规则" }
                 else -> source.normalizedBaseUrl.ifBlank { "自建服务" }
             }
             val hosts = buildSet {
+                when (mode) {
+                    EngineMode.CHELAILE -> add("web.chelaile.net.cn")
+                    EngineMode.MYGOLBS -> add("h5.mygolbs.com")
+                    else -> Unit
+                }
                 if (source != null) {
                     if (source.mode == CustomSourceMode.PROTOCOL_V1 && source.normalizedBaseUrl.isNotBlank()) {
                         add(source.normalizedBaseUrl)

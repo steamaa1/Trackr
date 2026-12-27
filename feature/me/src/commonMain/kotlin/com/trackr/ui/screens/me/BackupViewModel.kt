@@ -12,6 +12,8 @@ import com.trackr.core.data.repository.FavoritesRepository
 import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.EngineMode
+import com.trackr.core.model.dataSourceStatus
 import com.trackr.data.repository.IScheduledReminderRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -128,14 +130,18 @@ class BackupViewModel(
         FavoritesCounts(groups.size, stops.size, stations.size, routes.size)
     }
 
+    private val dataSourceFlow = combine(settings.engineMode, settings.customSource) { mode, source ->
+        mode to source
+    }
+
     private val localSummaryFlow = combine(
-        settings.customSource,
+        dataSourceFlow,
         settings.selectedCity,
         settings.hasSavedCity,
         favoritesSummaryFlow,
         reminders?.reminders ?: flowOf(emptyList()),
-    ) { source, city, hasCity, favCounts, reminderList ->
-        buildLocalSummary(source, city.cityName.takeIf { hasCity }, favCounts, reminderList.size)
+    ) { dataSource, city, hasCity, favCounts, reminderList ->
+        buildLocalSummary(dataSource.first, dataSource.second, city.cityName.takeIf { hasCity }, favCounts, reminderList.size)
     }
 
     val uiState: StateFlow<BackupUiState> = combine(
@@ -159,6 +165,7 @@ class BackupViewModel(
         started = SharingStarted.Eagerly,
         initialValue = BackupUiState(
             localSummary = buildLocalSummary(
+                engineMode = settings.engineMode.value,
                 source = settings.customSource.value,
                 cityName = settings.selectedCity.value.cityName.takeIf { settings.hasSavedCity.value },
                 favCounts = FavoritesCounts(
@@ -311,17 +318,15 @@ class BackupViewModel(
     )
 
     private fun buildLocalSummary(
+        engineMode: EngineMode,
         source: CustomSourceConfig,
         cityName: String?,
         favCounts: FavoritesCounts,
         remindersCount: Int,
     ): LocalDataSnapshotSummary {
         val rules = source.ruleLibrary
-        val activeLabel = when {
-            !source.isConfigured -> null
-            source.mode == CustomSourceMode.LOCAL_RULE -> source.ruleName.ifBlank { "本地规则" }
-            else -> source.normalizedBaseUrl.ifBlank { "自建服务" }
-        }
+        val status = dataSourceStatus(engineMode, source)
+        val activeLabel = status.label.takeIf { status.configured }
         val hasTokens = source.token.isNotBlank() || rules.any { it.token.isNotBlank() }
         return LocalDataSnapshotSummary(
             activeSourceLabel = activeLabel,

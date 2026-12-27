@@ -51,10 +51,10 @@ interface SettingsRepository {
 
     /** 用户是否曾经选过/存过城市（首次安装为 false，此时才允许定位自动切换城市） */
     val hasSavedCity: StateFlow<Boolean>
-    /** 数据源模式；只剩用户自行接入一种，保留只为不改存储格式 */
+    /** 数据源模式：内置车来了 / 掌上公交、自建或未启用；决定协调器实际使用哪个 Provider */
     val engineMode: StateFlow<EngineMode>
 
-    /** 用户自行接入的数据源配置：Trackr 不内置任何数据源，没填时一切实时查询都会提示去接入 */
+    /** 用户自行接入的数据源配置（内置模式下保留，切回自定义后继续使用） */
     val customSource: StateFlow<CustomSourceConfig>
     val preferredTransitCodeProvider: StateFlow<TransitCodeProvider>
 

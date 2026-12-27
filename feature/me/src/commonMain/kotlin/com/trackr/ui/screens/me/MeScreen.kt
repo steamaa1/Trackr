@@ -62,6 +62,7 @@ import com.trackr.core.designsystem.resources.transit_code
 import com.trackr.core.designsystem.theme.TrackrTheme
 import com.trackr.core.model.RailMode
 import com.trackr.core.model.ThemeMode
+import com.trackr.core.model.dataSourceStatus
 import com.trackr.feature.me.resources.theme_title
 import com.trackr.feature.me.resources.me_theme_system
 import com.trackr.feature.me.resources.me_theme_light
@@ -195,10 +196,11 @@ fun MeScreen(
 
             item(key = "group_trip", contentType = "settings_group") {
                 SettingsGroup(title = stringResource(MeRes.string.me_group_travel)) {
+                    val sourceStatus = dataSourceStatus(state.engineMode, state.customSource)
                     SettingRow(
                         title = stringResource(MeRes.string.me_data_source),
-                        value = customSourceLabel(state.customSource),
-                        valueColor = if (state.customSource.isConfigured) null else TrackrTheme.colors.warn,
+                        value = sourceStatus.label,
+                        valueColor = if (sourceStatus.configured) null else TrackrTheme.colors.warn,
                         onClick = { onEvent(MeEvent.OpenDataSource) },
                         modifier = Modifier.testTag("row_data_source")
                     )
