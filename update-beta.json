@@ -1,12 +1,12 @@
 {
-  "versionCode": 29,
-  "versionName": "0.2.5-beta.3",
+  "versionCode": 31,
+  "versionName": "0.3.0-beta.1",
   "minSupportedVersionCode": 1,
-  "changelog": "## 更新内容\n\n- 恢复旧版内置车来了、掌上公交数据源（接口地址固定来自上游），新安装默认使用车来了。\n- 数据源页支持切换 / 停用内置数据源，也支持本地 JSON 规则与自建 Trackr 协议服务；切换内置源不会清空自建配置。\n- 安装包应用名称统一为「追客」，不再区分「追客.D」。\n- 关于页与本项目 GitHub 链接、检查新版本均指向本仓库。\n- README 醒目说明本项目已内置上游数据源地址，请勿在国内平台宣传、推广或分发。\n- 应用包名改为 `com.github.steamaa1.trackr`（debug 为 `com.github.steamaa1.trackr.debug`）。\n\n## 安装说明\n\n- **包名与签名均已变更**：本 Release 无法覆盖安装上游官方版本或此前的旧包名版本，请先卸载旧版再全新安装；后续本仓库同包名版本可正常覆盖升级。\n- 本 Release 使用本仓库新生成的 release 签名。\n- 大多数 Android 手机选择 `arm64-v8a`，仅支持 32 位 ARM 的设备选择 `armeabi-v7a`。\n- 安装包不含高德 Key。",
-  "downloadUrl": "https://github.com/steamaa1/Trackr/releases/tag/v0.2.5-beta.3",
+  "changelog": "- 首页收藏逐条刷新，过期的到站信息会标出上次更新时间。\n- 修复快速切站、换向或切换数据源后显示旧车次的问题。\n- 删除路线时同步清理关联提醒，提醒设置失败时保留原配置。\n- 备份文件更小，超限时会提示分批导出。覆盖恢复前可预览变更和删除数量。\n- 保留本项目内置车来了、掌上公交数据源，以及关于页与本项目更新源设置。\n\n本仓库 `v0.2.5` 及以下同包名版本可直接覆盖升级；上游官方版本因包名与签名不同，需先卸载再全新安装。",
+  "downloadUrl": "https://github.com/steamaa1/Trackr/releases/tag/v0.3.0-beta.1",
   "downloadUrls": {
-    "arm64-v8a": "https://github.com/steamaa1/Trackr/releases/download/v0.2.5-beta.3/trackr-0.2.5-beta.3-arm64-v8a.apk",
-    "armeabi-v7a": "https://github.com/steamaa1/Trackr/releases/download/v0.2.5-beta.3/trackr-0.2.5-beta.3-armeabi-v7a.apk"
+    "arm64-v8a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.0-beta.1/trackr-0.3.0-beta.1-arm64-v8a.apk",
+    "armeabi-v7a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.0-beta.1/trackr-0.3.0-beta.1-armeabi-v7a.apk"
   },
   "publishTime": "2026-12-31",
   "forceUpdate": false
