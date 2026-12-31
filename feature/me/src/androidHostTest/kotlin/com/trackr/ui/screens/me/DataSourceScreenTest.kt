@@ -180,7 +180,8 @@ class DataSourceScreenTest {
             }
         }
 
-        rule.onNodeWithText("还没有添加自建数据源").performScrollTo().assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("还没有添加自建数据源"))
+        rule.onNodeWithText("还没有添加自建数据源").assertIsDisplayed()
         rule.onNodeWithTag("btn_add_rule").assertIsDisplayed()
     }
 
