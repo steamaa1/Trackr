@@ -2,6 +2,7 @@ package com.trackr.core.data.repository
 
 import com.trackr.core.data.local.FavoritesStore
 import com.trackr.core.data.local.FavoritesWrite
+import com.trackr.core.domain.coroutines.suspendRunCatching
 import com.trackr.core.model.CandidateLine
 import com.trackr.core.model.FavoriteGroup
 import com.trackr.core.model.FavoriteItem
@@ -30,14 +31,14 @@ import kotlin.uuid.Uuid
 /**
  * 收藏合一仓库：收藏的车、路线、站（issue #47）、收藏分组、合一索引的**唯一**持有者。
  *
- * `:androidApp` 的 TransitRepository（收藏的车那部分）和 RouteGroupRepository（路线、收藏分组）都转调这里，
- * 所以两边看到的是同一份数据，不会互相覆盖。
+ * Android 与 iOS 都直接使用此仓库（`:androidApp` 的 RouteGroupRepository 仅作路线 / 分组接口转调），
+ * 所以所有入口看到的是同一份数据，不会互相覆盖。
  *
  * 用 [create] 读一次，之后每次改动都在 [mutex] 里「改内存 -> 写盘（等写完）-> 发新值」。
  * 多步改动（删分组同时改路线和索引）交给 [FavoritesStore.write] 一次写完，新存储里是一个事务。
  *
  * 不变式：索引里每辆车、每条路线正好一行；内存里的车和路线都按索引的顺序排，路线的 `customGroupId` 和索引的分组一致
- * （旧页面靠它筛选）。路线自己的 `sortOrder` 保持旧仓库的含义（只在路线之间排，新路线 = 最大值 + 1，[reorderRoutes] 改成 0、1、2…），
+ * （保持与旧存储模型兼容）。路线自己的 `sortOrder` 保持旧仓库的含义（只在路线之间排，新路线 = 最大值 + 1，[move] 调整路线时改成 0、1、2…），
  * 和索引里路线之间的先后一致，旧版本读旧存储的 JSON 时靠它排序。
  */
 class DefaultFavoritesRepository private constructor(
@@ -166,7 +167,7 @@ class DefaultFavoritesRepository private constructor(
         if (record.groupId == groupId) return@locked true
         val updated = record.copy(groupId = groupId)
         val next = rebuild(items = state.items.map { if (it.key == key) updated else it })
-        // 路线的分组在旧页面上看 customGroupId，镜像跟着写；车没有分组列，只改索引那一行
+        // 保持路线的 customGroupId 与索引镜像一致（兼容旧存储与模型）；车没有分组列，只改索引那一行
         commit(next, FavoritesWrite(routes = if (updated.type == FavoriteItemType.ROUTE) next.routes else null, itemUpdates = listOf(updated)))
         true
     }
@@ -205,18 +206,26 @@ class DefaultFavoritesRepository private constructor(
         commit(next, FavoritesWrite(routes = next.routes, itemUpdates = listOf(record)))
     }
 
-    override suspend fun removeRoute(routeId: String) = locked {
-        if (state.routes.none { it.id == routeId }) return@locked
-        val next = rebuild(
-            routes = state.routes.filterNot { it.id == routeId },
-            items = state.items.filterNot { it.type == FavoriteItemType.ROUTE && it.refId == routeId }
-        )
-        commit(next, FavoritesWrite(routes = next.routes, items = next.items))
+    override suspend fun removeRoute(routeId: String) {
+        val removed = locked {
+            if (state.routes.none { it.id == routeId }) return@locked false
+            val next = rebuild(
+                routes = state.routes.filterNot { it.id == routeId },
+                items = state.items.filterNot { it.type == FavoriteItemType.ROUTE && it.refId == routeId }
+            )
+            commit(next, FavoritesWrite(routes = next.routes, items = next.items))
+            true
+        }
+        if (removed) {
+            // 路线已持久化删除，提醒清理失败不应让上层误报“删除失败”；孤儿提醒由接收器与备份链路兜底。
+            suspendRunCatching { onRouteRemoved?.invoke(routeId) }
+                .onFailure { if (it is Exception) onWriteError(it) else throw it }
+        }
     }
 
     fun getRoute(routeId: String): TransitGroup? = _routes.value.find { it.id == routeId }
 
-    /** 把地图导入的临时方案转成正式收藏（逻辑同旧 RouteGroupRepository.saveOrConvertTemporaryGroup） */
+    /** 把地图导入的临时方案转成正式收藏 */
     suspend fun saveOrConvertTemporaryRoute(
         routeId: String,
         newName: String?,
@@ -233,25 +242,6 @@ class DefaultFavoritesRepository private constructor(
         )
         val existing = state.items.first { it.key == FavoriteItem.routeKey(routeId) }
         replaceRoute(converted, existing)
-    }
-
-    /**
-     * 只排路线：[routeIds] 按给的先后占用路线原来的位置，没列出的路线排在它们后面（保持原来的先后）。车的位置不动。
-     */
-    suspend fun reorderRoutes(routeIds: List<String>) = locked {
-        val current = state.routes
-        val byId = current.associateBy { it.id }
-        val ordered = routeIds.distinct().mapNotNull { byId[it] } + current.filterNot { it.id in routeIds }
-        val records = state.items.associateBy { it.key }
-        val slots = current.map { records.getValue(FavoriteItem.routeKey(it.id)).sortOrder }.sorted()
-        val reassigned = ordered.mapIndexed { index, route ->
-            records.getValue(FavoriteItem.routeKey(route.id)).copy(sortOrder = slots[index])
-        }.filter { it.sortOrder != records.getValue(it.key).sortOrder }
-        // 路线自己的 sortOrder 和旧版一样改成 0、1、2…
-        val renumbered = ordered.mapIndexed { index, route -> route.copy(sortOrder = index) }
-        val updatedByKey = reassigned.associateBy { it.key }
-        val next = rebuild(routes = renumbered, items = state.items.map { updatedByKey[it.key] ?: it })
-        commit(next, FavoritesWrite(routes = next.routes, itemUpdates = reassigned))
     }
 
     /** 给某条路线的某一程加一条候选线；已有同 lineId 的不重复加（逻辑同旧版） */
@@ -398,6 +388,24 @@ class DefaultFavoritesRepository private constructor(
         )
         var next = arrange(nextStops, sanitizedRoutes, nextGroups, reconciledItems, nextStations)
         next = next.copy(routes = next.routes.mapIndexed { index, route -> route.copy(sortOrder = index) })
+        val previousGroups = state.groups.mapTo(HashSet()) { it.id }
+        val previousKeys = state.items.mapTo(HashSet()) { it.key }
+        val addedGroups = next.groups.count { it.id !in previousGroups }
+        val addedItems = next.items.count { it.key !in previousKeys }
+        val counts = if (replace) {
+            val nextGroupIds = next.groups.mapTo(HashSet()) { it.id }
+            val nextKeys = next.items.mapTo(HashSet()) { it.key }
+            val removed = previousGroups.count { it !in nextGroupIds } + previousKeys.count { it !in nextKeys }
+            FavoritesRestoreCounts(
+                groups = next.groups.size,
+                favorites = next.items.size,
+                overwritten = next.groups.size + next.items.size - addedGroups - addedItems,
+                removed = removed,
+            )
+        } else {
+            FavoritesRestoreCounts(addedGroups, addedItems, 0, 0)
+        }
+        if (next == state) return@locked counts
         commit(
             next,
             FavoritesWrite(
@@ -408,6 +416,7 @@ class DefaultFavoritesRepository private constructor(
                 items = next.items
             )
         )
+        counts
     }
 
     // ---- 内部 ----
@@ -437,8 +446,8 @@ class DefaultFavoritesRepository private constructor(
     ): State = arrange(stops, routes, groups, items, stations)
 
     /**
-     * 写盘（等写完）再发新值。写失败时和旧版一样不让应用崩：记下错误（[onWriteError]），内存里照样换成新值，
-     * 下次改动整份写回时补上（旧 TransitRepository 的 SerialWriter、SharedPreferences.apply() 也是这样静默失败）。
+     * 先持久化写盘（等待完成），成功后再更新 [itemsPersisted] 并发布新内存快照。
+     * 写盘失败时回调 [onWriteError]、保持原内存状态与 [itemsPersisted] 不变，并将异常向上抛出。
      */
     private suspend fun commit(next: State, write: FavoritesWrite) {
         // 存储里还没有索引：这次连同整份索引一起写，之后才能只改几行
@@ -451,12 +460,16 @@ class DefaultFavoritesRepository private constructor(
             throw e
         } catch (e: Exception) {
             onWriteError(e)
+            throw e
         }
         publish(next)
     }
 
     /** 写盘失败时的回调（默认什么都不做；Android 上接日志） */
     var onWriteError: (Exception) -> Unit = {}
+
+    /** 路线持久化删除成功后的回调（在 [mutex] 外调用，避免与提醒仓库产生锁顺序死锁） */
+    var onRouteRemoved: (suspend (String) -> Unit)? = null
 
     private fun publish(next: State) {
         state = next

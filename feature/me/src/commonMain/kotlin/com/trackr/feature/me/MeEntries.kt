@@ -1,25 +1,10 @@
 package com.trackr.feature.me
 
-import com.trackr.ui.screens.me.ThemeComponentsScreen
-import com.trackr.ui.screens.me.ColorTokenEditorScreen
-import com.trackr.ui.screens.me.CustomColorThemesEvent
-import com.trackr.ui.screens.me.CustomColorThemesScreen
-import com.trackr.ui.screens.me.CustomColorThemesViewModel
-import com.trackr.ui.screens.me.ThemeJsonIoEvent
-import com.trackr.ui.screens.me.ThemeJsonIoScreen
-import com.trackr.ui.screens.me.ThemeJsonIoViewModel
-import com.trackr.ui.screens.me.ThemeSettingsScreen
-import com.trackr.ui.screens.me.ThemeSettingsEvent
-import com.trackr.ui.screens.me.ThemeSettingsViewModel
-import com.trackr.ui.screens.me.JsonFileExportResult
-import com.trackr.ui.screens.me.rememberJsonFileExporter
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalClipboard
-import com.trackr.ui.platform.plainTextClipEntry
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -27,123 +12,39 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
-import com.trackr.core.navigation.TrackrNavigator
-import com.trackr.core.navigation.ScreenKey
 import com.trackr.core.data.backup.TrackrBackupCodec
-import com.trackr.ui.screens.me.BackupEvent
-import com.trackr.ui.screens.me.BackupScreen
-import com.trackr.ui.screens.me.BackupViewModel
+import com.trackr.core.domain.coroutines.suspendRunCatching
+import com.trackr.core.navigation.ScreenKey
+import com.trackr.core.navigation.TrackrNavigator
+import com.trackr.ui.platform.plainTextClipEntry
 import com.trackr.ui.screens.me.AboutEvent
 import com.trackr.ui.screens.me.AboutScreen
 import com.trackr.ui.screens.me.AboutViewModel
 import com.trackr.ui.screens.me.AmapKeyEvent
 import com.trackr.ui.screens.me.AmapKeyScreen
 import com.trackr.ui.screens.me.AmapKeyViewModel
-import com.trackr.ui.screens.me.DataSourceDetailScreen
-import com.trackr.ui.screens.me.DataSourceEvent
-import com.trackr.ui.screens.me.DataSourceScreen
-import com.trackr.ui.screens.me.DataSourceViewModel
+import com.trackr.ui.screens.me.BackupEvent
+import com.trackr.ui.screens.me.BackupScreen
+import com.trackr.ui.screens.me.BackupViewModel
+import com.trackr.ui.screens.me.JsonFileExportResult
 import com.trackr.ui.screens.me.JsonFilePickResult
-import com.trackr.ui.screens.me.RuleImportEvent
-import com.trackr.ui.screens.me.RuleImportScreen
-import com.trackr.ui.screens.me.RuleImportViewModel
-import com.trackr.ui.screens.me.rememberJsonFilePicker
 import com.trackr.ui.screens.me.MeEvent
 import com.trackr.ui.screens.me.MeScreen
 import com.trackr.ui.screens.me.MeViewModel
 import com.trackr.ui.screens.me.rememberBackgroundLocationRequester
-import com.trackr.ui.screens.me.ReminderEditEvent
-import com.trackr.ui.screens.me.ReminderEditScreen
-import com.trackr.ui.screens.me.ReminderEditViewModel
-import com.trackr.ui.screens.me.RemindersEvent
-import com.trackr.ui.screens.me.RemindersScreen
-import com.trackr.ui.screens.me.RemindersViewModel
+import com.trackr.ui.screens.me.rememberJsonFileExporter
+import com.trackr.ui.screens.me.rememberJsonFilePicker
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 
-/**
- * 「我的」页签的导航 entry（页面都在 commonMain，Android 和 iOS 同一份）：
- * 我的（根页）、定时提醒编辑、高德 Key、数据源（和它下面的导入规则）、关于。
- */
+/** 「我的」页签的导航 entry：我的首页、高德 Key、数据备份与恢复、关于。 */
 fun EntryProviderScope<NavKey>.meEntries(navigator: TrackrNavigator) {
-    entry<ScreenKey.Reminders> {
-        RemindersRoute(viewModel = koinViewModel(), navigator = navigator)
-    }
-
     entry<ScreenKey.More> {
         MeRoute(viewModel = koinViewModel(), navigator = navigator)
     }
 
-    entry<ScreenKey.ReminderEdit> { key ->
-        val viewModel: ReminderEditViewModel = koinViewModel(key = "reminder_edit_${key.reminderId}") {
-            parametersOf(key)
-        }
-        ReminderEditRoute(viewModel = viewModel, navigator = navigator)
-    }
-
     entry<ScreenKey.AmapKey> {
         AmapKeyRoute(viewModel = koinViewModel(), navigator = navigator)
-    }
-
-    entry<ScreenKey.DataSource> {
-        DataSourceRoute(viewModel = koinViewModel(), navigator = navigator)
-    }
-
-    entry<ScreenKey.DataSourceImport> {
-        RuleImportRoute(viewModel = koinViewModel(), navigator = navigator)
-    }
-    entry<ScreenKey.DataSourceDetail> { key ->
-        DataSourceDetailRoute(
-            ruleDigest = key.ruleDigest,
-            viewModel = koinViewModel(),
-            navigator = navigator
-        )
-    }
-
-    entry<ScreenKey.ThemeSettings> {
-        val viewModel: ThemeSettingsViewModel = koinViewModel()
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
-        val back = dropUnlessResumed { navigator.popChildPage() }
-        val openComponents = dropUnlessResumed { navigator.open(ScreenKey.ThemeComponents) }
-        val openLibrary = dropUnlessResumed { navigator.open(ScreenKey.CustomColorThemes) }
-        val openImport = dropUnlessResumed { navigator.open(ScreenKey.ThemeJsonIo(initialTab = "import")) }
-        ThemeSettingsScreen(state = state, onEvent = { event ->
-            when (event) {
-                ThemeSettingsEvent.Back -> back()
-                ThemeSettingsEvent.OpenComponents -> openComponents()
-                ThemeSettingsEvent.OpenCustomColorThemes -> openLibrary()
-                ThemeSettingsEvent.OpenImportCustomTheme -> openImport()
-                else -> viewModel.onEvent(event)
-            }
-        })
-    }
-
-    entry<ScreenKey.ThemeComponents> {
-        val viewModel: ThemeSettingsViewModel = koinViewModel()
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
-        val back = dropUnlessResumed { navigator.popChildPage() }
-        ThemeComponentsScreen(state, onEvent = { event ->
-            if (event == ThemeSettingsEvent.Back) back() else viewModel.onEvent(event)
-        })
-    }
-
-    entry<ScreenKey.CustomColorThemes> {
-        CustomColorThemesRoute(viewModel = koinViewModel(), navigator = navigator)
-    }
-
-    entry<ScreenKey.ColorTokenEditor> { key ->
-        ColorTokenEditorRoute(
-            themeId = key.themeId,
-            viewModel = koinViewModel(),
-            navigator = navigator,
-        )
-    }
-
-    entry<ScreenKey.ThemeJsonIo> { key ->
-        val viewModel: ThemeJsonIoViewModel = koinViewModel(key = "theme_io_${key.initialTab}_${key.themeId}") {
-            parametersOf(key)
-        }
-        ThemeJsonIoRoute(viewModel = viewModel, navigator = navigator)
     }
 
     entry<ScreenKey.About> {
@@ -159,7 +60,7 @@ fun EntryProviderScope<NavKey>.meEntries(navigator: TrackrNavigator) {
 private fun MeRoute(viewModel: MeViewModel, navigator: TrackrNavigator) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    // 从系统设置回来时重查状态栏胶囊权限（和原来的「更多」页一样）
+    // 从系统设置回来时重查实时活动通知、通知体检与后台定位权限
     LifecycleResumeEffect(viewModel) {
         viewModel.onScreenResumed()
         onPauseOrDispose { }
@@ -167,7 +68,7 @@ private fun MeRoute(viewModel: MeViewModel, navigator: TrackrNavigator) {
 
     val bgLocationRequester = rememberBackgroundLocationRequester { viewModel.onScreenResumed() }
 
-    // 跳转只在 RESUMED 时做（防连点压两层，和 dropUnlessResumed 一样）
+    // 跳转只在 RESUMED 时做（防连点压两层）
     val lifecycleOwner = LocalLifecycleOwner.current
     val whenResumed: (() -> Unit) -> Unit = { block ->
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) block()
@@ -183,81 +84,6 @@ private fun MeRoute(viewModel: MeViewModel, navigator: TrackrNavigator) {
                 MeEvent.OpenAbout -> whenResumed { navigator.open(ScreenKey.About) }
                 MeEvent.OpenThemeSettings -> whenResumed { navigator.open(ScreenKey.ThemeSettings) }
                 MeEvent.RequestBackgroundLocation -> bgLocationRequester?.request()
-                else -> viewModel.onEvent(event)
-            }
-        }
-    )
-}
-
-@Composable
-private fun RemindersRoute(viewModel: RemindersViewModel, navigator: TrackrNavigator) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-    // 从系统「闹钟和提醒」设置页回来或切回前台时重查权限与下次触发时间
-    LifecycleResumeEffect(viewModel) {
-        viewModel.onScreenResumed()
-        onPauseOrDispose { }
-    }
-
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val whenResumed: (() -> Unit) -> Unit = { block ->
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) block()
-    }
-
-    RemindersScreen(
-        state = state,
-        onEvent = { event ->
-            when (event) {
-                is RemindersEvent.OpenReminder -> whenResumed { navigator.open(ScreenKey.ReminderEdit(event.id)) }
-                else -> viewModel.onEvent(event)
-            }
-        }
-    )
-}
-
-@Composable
-private fun ReminderEditRoute(viewModel: ReminderEditViewModel, navigator: TrackrNavigator) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-    // 从系统「闹钟和提醒」设置页回来时重查权限
-    LifecycleResumeEffect(viewModel) {
-        viewModel.onScreenResumed()
-        onPauseOrDispose { }
-    }
-
-    val back = dropUnlessResumed { navigator.popChildPage() }
-    // 原来提醒列表点一条去线路页；编辑页顶部那一行保留这个入口（在「我的」栈上打开，和原来一样）
-    val openLine = dropUnlessResumed {
-        // 线路、站这几项编辑页不改，用草稿里的就行
-        val reminder = state.draft ?: return@dropUnlessResumed
-        val routeId = reminder.routeGroupId?.takeIf { it.isNotBlank() }
-        if (routeId != null) {
-            navigator.open(ScreenKey.RouteDetail(groupId = routeId))
-        } else {
-            navigator.open(
-                ScreenKey.LineDetail(
-                    cityId = reminder.cityId,
-                    lineId = reminder.lineId,
-                    targetOrder = reminder.targetOrder,
-                    stopId = reminder.targetStopId,
-                    source = reminder.dataSourceType,
-                    lineName = reminder.lineName
-                )
-            )
-        }
-    }
-
-    // 保存 / 删除完返回「我的」（提示在「我的」页显示）
-    LaunchedEffect(state.closed) {
-        if (state.closed) navigator.popChildPage()
-    }
-
-    ReminderEditScreen(
-        state = state,
-        onEvent = { event ->
-            when (event) {
-                ReminderEditEvent.Back -> back()
-                ReminderEditEvent.OpenLine -> openLine()
                 else -> viewModel.onEvent(event)
             }
         }
@@ -282,86 +108,6 @@ private fun AmapKeyRoute(viewModel: AmapKeyViewModel, navigator: TrackrNavigator
 }
 
 @Composable
-private fun DataSourceRoute(viewModel: DataSourceViewModel, navigator: TrackrNavigator) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val back = dropUnlessResumed { navigator.popChildPage() }
-    val addRule = dropUnlessResumed { navigator.open(ScreenKey.DataSourceImport) }
-
-    DataSourceScreen(
-        state = state,
-        onEvent = { event ->
-            when (event) {
-                DataSourceEvent.Back -> back()
-                DataSourceEvent.AddRule -> addRule()
-                is DataSourceEvent.OpenRuleDetail -> navigator.open(ScreenKey.DataSourceDetail(ruleDigest = event.digest))
-                DataSourceEvent.OpenProtocolDetail -> navigator.open(ScreenKey.DataSourceDetail(ruleDigest = null))
-                else -> viewModel.onEvent(event)
-            }
-        }
-    )
-}
-
-@Composable
-private fun DataSourceDetailRoute(
-    ruleDigest: String?,
-    viewModel: DataSourceViewModel,
-    navigator: TrackrNavigator
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val back = dropUnlessResumed { navigator.popChildPage() }
-
-    DataSourceDetailScreen(
-        ruleDigest = ruleDigest,
-        state = state,
-        onEvent = { event ->
-            when (event) {
-                DataSourceEvent.Back -> back()
-                is DataSourceEvent.DeleteRule -> {
-                    viewModel.onEvent(event)
-                    back()
-                }
-                DataSourceEvent.DeleteProtocol -> {
-                    viewModel.onEvent(event)
-                    back()
-                }
-                else -> viewModel.onEvent(event)
-            }
-        }
-    )
-}
-
-@Composable
-private fun RuleImportRoute(viewModel: RuleImportViewModel, navigator: TrackrNavigator) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val back = dropUnlessResumed { navigator.popChildPage() }
-    val filePicker = rememberJsonFilePicker { result ->
-        viewModel.onEvent(
-            when (result) {
-                is JsonFilePickResult.Content -> RuleImportEvent.FileLoaded(result.text, result.displayName)
-                is JsonFilePickResult.Error -> RuleImportEvent.FileFailed(result.message)
-            }
-        )
-    }
-
-    // 导入完回「数据源」页（提示在那边显示）
-    LaunchedEffect(state.closed) {
-        if (state.closed) navigator.popChildPage()
-    }
-
-    RuleImportScreen(
-        state = state,
-        canPickFile = filePicker != null,
-        onEvent = { event ->
-            when (event) {
-                RuleImportEvent.Back -> back()
-                RuleImportEvent.PickFile -> filePicker?.invoke()
-                else -> viewModel.onEvent(event)
-            }
-        }
-    )
-}
-
-@Composable
 private fun AboutRoute(viewModel: AboutViewModel, navigator: TrackrNavigator) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val back = dropUnlessResumed { navigator.popChildPage() }
@@ -377,126 +123,6 @@ private fun AboutRoute(viewModel: AboutViewModel, navigator: TrackrNavigator) {
         onEvent = { event ->
             if (event == AboutEvent.Back) back() else viewModel.onEvent(event)
         }
-    )
-}
-
-@Composable
-private fun CustomColorThemesRoute(
-    viewModel: CustomColorThemesViewModel,
-    navigator: TrackrNavigator,
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val back = dropUnlessResumed { navigator.popChildPage() }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val whenResumed: (() -> Unit) -> Unit = { block ->
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) block()
-    }
-
-    CustomColorThemesScreen(
-        state = state,
-        onEvent = { event ->
-            when (event) {
-                CustomColorThemesEvent.Back -> back()
-                is CustomColorThemesEvent.OpenEditor -> whenResumed {
-                    navigator.open(ScreenKey.ColorTokenEditor(event.id))
-                }
-                is CustomColorThemesEvent.OpenExport -> whenResumed {
-                    navigator.open(ScreenKey.ThemeJsonIo(initialTab = "export", themeId = event.id))
-                }
-                CustomColorThemesEvent.OpenImport -> whenResumed {
-                    navigator.open(ScreenKey.ThemeJsonIo(initialTab = "import"))
-                }
-                CustomColorThemesEvent.CreateNew -> whenResumed {
-                    val createdId = viewModel.createNewAndReturnId()
-                    if (createdId != null) {
-                        navigator.open(ScreenKey.ColorTokenEditor(createdId))
-                    }
-                }
-                else -> viewModel.onEvent(event)
-            }
-        },
-    )
-}
-
-@Composable
-private fun ColorTokenEditorRoute(
-    themeId: String,
-    viewModel: CustomColorThemesViewModel,
-    navigator: TrackrNavigator,
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val back = dropUnlessResumed { navigator.popChildPage() }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val whenResumed: (() -> Unit) -> Unit = { block ->
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) block()
-    }
-
-    ColorTokenEditorScreen(
-        themeId = themeId,
-        state = state,
-        onEvent = { event ->
-            when (event) {
-                CustomColorThemesEvent.Back -> back()
-                is CustomColorThemesEvent.OpenExport -> whenResumed {
-                    navigator.open(ScreenKey.ThemeJsonIo(initialTab = "export", themeId = event.id))
-                }
-                else -> viewModel.onEvent(event)
-            }
-        },
-    )
-}
-
-@Composable
-private fun ThemeJsonIoRoute(
-    viewModel: ThemeJsonIoViewModel,
-    navigator: TrackrNavigator,
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val back = dropUnlessResumed { navigator.popChildPage() }
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-
-    val filePicker = rememberJsonFilePicker { result ->
-        viewModel.onEvent(
-            when (result) {
-                is JsonFilePickResult.Content -> ThemeJsonIoEvent.FileLoaded(result.text, result.displayName)
-                is JsonFilePickResult.Error -> ThemeJsonIoEvent.FileFailed(result.message)
-            }
-        )
-    }
-    val fileExporter = rememberJsonFileExporter { result ->
-        viewModel.onEvent(
-            when (result) {
-                is JsonFileExportResult.Saved -> ThemeJsonIoEvent.ExportSaved(result.displayName)
-                is JsonFileExportResult.Error -> ThemeJsonIoEvent.ExportFailed(result.message)
-            }
-        )
-    }
-
-    LaunchedEffect(state.closed) {
-        if (state.closed) navigator.popChildPage()
-    }
-
-    ThemeJsonIoScreen(
-        state = state,
-        canPickFile = filePicker != null,
-        canExportFile = fileExporter != null,
-        onEvent = { event ->
-            when (event) {
-                ThemeJsonIoEvent.Back -> back()
-                ThemeJsonIoEvent.PickFile -> filePicker?.invoke()
-                is ThemeJsonIoEvent.CopyJson -> {
-                    scope.launch {
-                        clipboard.setClipEntry(plainTextClipEntry(event.json))
-                    }
-                    viewModel.onEvent(event)
-                }
-                is ThemeJsonIoEvent.SaveJsonFile -> {
-                    fileExporter?.invoke(event.suggestedName, event.json)
-                }
-                else -> viewModel.onEvent(event)
-            }
-        },
     )
 }
 
@@ -535,16 +161,19 @@ private fun BackupRoute(
             when (event) {
                 BackupEvent.Back -> back()
                 BackupEvent.PickFile -> filePicker?.invoke()
-                BackupEvent.ExportToFile -> {
-                    val json = viewModel.buildExportJson()
-                    fileExporter?.invoke(viewModel.suggestedExportFileName(), json)
-                }
-                BackupEvent.CopyExportJson -> {
-                    val json = viewModel.buildExportJson()
-                    scope.launch {
-                        clipboard.setClipEntry(plainTextClipEntry(json))
+                BackupEvent.ExportToFile, BackupEvent.CopyExportJson -> scope.launch {
+                    suspendRunCatching {
+                        val json = viewModel.buildExportJson()
+                        if (event == BackupEvent.ExportToFile) {
+                            fileExporter?.invoke(viewModel.suggestedExportFileName(), json)
+                        } else {
+                            clipboard.setClipEntry(plainTextClipEntry(json))
+                            viewModel.onEvent(BackupEvent.ExportCopied)
+                        }
+                    }.onFailure { error ->
+                        val message = if (event == BackupEvent.CopyExportJson) "复制失败，请尝试导出文件" else "备份导出失败"
+                        viewModel.onEvent(BackupEvent.ExportFailed(error.message ?: message))
                     }
-                    viewModel.onEvent(BackupEvent.ExportCopied)
                 }
                 else -> viewModel.onEvent(event)
             }

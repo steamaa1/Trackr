@@ -9,6 +9,7 @@ import com.trackr.core.data.route.WebAmapRouteGateway
 import com.trackr.core.database.createTrackrDatabase
 import com.trackr.core.datastore.*
 import com.trackr.core.domain.platform.*
+import com.trackr.core.model.NearbyStop
 import com.trackr.core.network.remote.amap.AmapTransitApiClient
 import com.trackr.core.model.DataSourceType
 import com.trackr.core.network.provider.ITransitProvider
@@ -104,14 +105,20 @@ internal class IosAppRuntime(val module: Module, val resolveFavorite: (String) -
                         val favoriteSnapshot = MutableStateFlow(IosFavoriteSnapshot())
                         var active = false
                         val realtime = object : RealtimeRepository by baseRealtime {
-                            override suspend fun refreshFavoritesRealtime(): Result<Map<String, com.trackr.core.model.NearbyStop>> =
-                                baseRealtime.refreshFavoritesRealtime().also { result ->
+                            override suspend fun refreshFavoritesRealtime(): Result<Map<String, NearbyStop>> =
+                                refreshFavoritesRealtime { _, _ -> }
+
+                            override suspend fun refreshFavoritesRealtime(
+                                onItemLoaded: (String, NearbyStop) -> Unit
+                            ): Result<Map<String, NearbyStop>> =
+                                baseRealtime.refreshFavoritesRealtime(onItemLoaded).also { result ->
                                     result.onSuccess { favoriteSnapshot.value = IosFavoriteSnapshot(Clock.System.now().toEpochMilliseconds(), it) }
                                 }
                         }
                         val notifications = IosNotifications(mainScope, RoomReminderScheduleStateStore(db))
                         notifications.refreshAuthorization()
                         val reminders = DefaultScheduledReminderRepository.create(RoomReminderStore(db), notifications)
+                        favorites.onRouteRemoved = { routeId -> reminders.removeRemindersForRoute(routeId) }
                         notifications.onOneTimeConsumed = { id -> mainScope.launch { reminders.toggleReminder(id, false) } }
                         val announcer = withContext(Dispatchers.Main) { IosAnnouncer() }
                         val controller = ForegroundTrackingController(tracking, realtime, settings, location, mainScope,

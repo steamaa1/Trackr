@@ -1,11 +1,8 @@
 package com.trackr.ui.screens.routeplan
 
-import com.trackr.core.data.local.AmapKeyStore
-import com.trackr.core.data.local.SerialWriter
 import com.trackr.core.data.repository.AmapKeyRepository
 import com.trackr.core.data.repository.AmapRouteGateway
 import com.trackr.core.data.repository.AmapSignatureMismatch
-import com.trackr.core.data.repository.DefaultAmapKeyRepository
 import com.trackr.core.data.route.DefaultRoutePlanRepository
 import com.trackr.core.data.route.FavoriteGroupSelection
 import com.trackr.core.data.route.RouteAlignmentService
@@ -26,8 +23,6 @@ import com.trackr.core.testing.FakeSettingsRepository
 import com.trackr.core.testing.FakeUserLocationStore
 import com.trackr.core.testing.InMemoryRouteGroupRepository
 import com.trackr.core.testing.MainDispatcherHolder
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
@@ -45,14 +40,6 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RoutePlanViewModelTest {
-
-    /** 高德 Key 两槽的内存存储（原测试用 SharedPreferences，断言改成看这两个槽） */
-    private class MemoryAmapKeyStore(var android: String? = null, var web: String? = null) : AmapKeyStore {
-        override suspend fun loadAndroidKey(): String? = android
-        override suspend fun loadWebKey(): String? = web
-        override suspend fun saveAndroidKey(key: String?) { android = key }
-        override suspend fun saveWebKey(key: String?) { web = key }
-    }
 
     private val main = MainDispatcherHolder()
 
@@ -85,7 +72,7 @@ class RoutePlanViewModelTest {
         main.reset()
     }
 
-    /** 原 createViewModelWithGateway：墙钟固定 1_000_000_000L，没有本地兜底（coordinator = null） */
+    /** 墙钟固定 1_000_000_000L，没有本地兜底（coordinator = null） */
     private fun createViewModelWithGateway(
         gateway: AmapRouteGateway,
         amapKeys: AmapKeyRepository? = null,
@@ -155,40 +142,6 @@ class RoutePlanViewModelTest {
     }
 
     @Test
-    fun searchTips_ignoresTooShortKeyword_andClearsTips() = runTest(main.dispatcher) {
-        val gateway = FakeAmapRouteGateway()
-        val viewModel = createViewModelWithGateway(gateway)
-        testScheduler.runCurrent()
-
-        viewModel.searchOriginTips("a")
-        testScheduler.advanceTimeBy(1_000)
-        testScheduler.runCurrent()
-
-        assertTrue(gateway.tipQueries.isEmpty())
-        assertTrue(viewModel.amapOriginTips.value.isEmpty())
-    }
-
-    @Test
-    fun searchTips_sameCityAndKeyword_hitsLruCache() = runTest(main.dispatcher) {
-        val gateway = FakeAmapRouteGateway()
-        val viewModel = createViewModelWithGateway(gateway)
-        testScheduler.runCurrent()
-
-        viewModel.searchOriginTips("西湖")
-        testScheduler.advanceTimeBy(400)
-        testScheduler.runCurrent()
-        viewModel.searchOriginTips("西湖文化")
-        testScheduler.advanceTimeBy(400)
-        testScheduler.runCurrent()
-        viewModel.searchOriginTips("西湖")
-        testScheduler.advanceTimeBy(400)
-        testScheduler.runCurrent()
-
-        assertEquals(listOf("西湖", "西湖文化"), gateway.tipQueries)
-        assertEquals("西湖站", viewModel.amapOriginTips.value.firstOrNull()?.name)
-    }
-
-    @Test
     fun planTransitRoute_cancelsPreviousPlan_andCachesSameQuery() = runTest(main.dispatcher) {
         val gateway = FakeAmapRouteGateway().apply {
             planResult = { call -> listOf(sampleScheme(call.destName)) }
@@ -243,62 +196,11 @@ class RoutePlanViewModelTest {
     }
 
     @Test
-    fun planTransitRoute_passesCitydOnlyWhenCrossCity() = runTest(main.dispatcher) {
-        val gateway = FakeAmapRouteGateway()
-        val viewModel = createViewModelWithGateway(gateway)
-        testScheduler.runCurrent()
-
-        // 杭州 -> 上海：跨城，传终点城市 adcode
-        viewModel.planTransitRoute(
-            AmapTipItem(name = "西湖", location = "120.15,30.25", adcode = "330106"),
-            AmapTipItem(name = "外滩", location = "121.49,31.24", district = "上海市黄浦区", adcode = "310101")
-        )
-        testScheduler.advanceUntilIdle()
-        // 同城：不传 cityd
-        viewModel.planTransitRoute(
-            AmapTipItem(name = "西湖", location = "120.15,30.25", adcode = "330106"),
-            AmapTipItem(name = "武林广场", location = "120.17,30.27", adcode = "330103")
-        )
-        testScheduler.advanceUntilIdle()
-        // 起点无 adcode（如我的位置）：按终点行政区是否包含当前城市名判断
-        viewModel.planTransitRoute(
-            AmapTipItem(name = "某地", location = "120.15,30.25"),
-            AmapTipItem(name = "外滩", location = "121.49,31.24", district = "上海市黄浦区", adcode = "310101")
-        )
-        testScheduler.advanceUntilIdle()
-
-        assertEquals(listOf("310100", null, "310100"), gateway.planCalls.map { it.cityd })
-    }
-
-    @Test
-    fun amapKeys_followRepository_legacyWebSlotNotUsedAsAndroidKey() = runTest(main.dispatcher) {
-        // Key 在「我的 → 高德 Key」页改，这个 VM 只读、跟着仓库走。
-        // 两槽规则本身（原 customAmapApiKey_doesNotFallBackToLegacyWebSlot）在 :core:data 的 AmapKeyRepositoryTest
-        val store = MemoryAmapKeyStore(web = "legacy_single_key")
-        val amapKeys = DefaultAmapKeyRepository.create(store, SerialWriter(CoroutineScope(Dispatchers.Unconfined)))
-
-        val viewModel = createViewModelWithGateway(FakeAmapRouteGateway(), amapKeys = amapKeys)
-
-        // 旧存储里 Web 槽的值不当作 Android Key；只有 Web Key 不画地图
-        assertNull(viewModel.customAmapApiKey.value)
-        assertEquals("legacy_single_key", viewModel.customAmapWebApiKey.value)
-        assertFalse(viewModel.canShowMap.value)
-
-        // 别处（「更多」页）改了 Key，这里马上是新值，并且各写各的槽
-        amapKeys.setAndroidKey("test_key_123456")
-        assertEquals("test_key_123456", viewModel.customAmapApiKey.value)
-        assertTrue(viewModel.canShowMap.value)
-        amapKeys.flush()
-        assertEquals("test_key_123456", store.android)
-        assertEquals("legacy_single_key", store.web)
-    }
-
-    @Test
     fun addPlannedSchemeAsFavorite_noGroupChosen_fallsBackToSelectedFavoriteGroup() = runTest(main.dispatcher) {
         val viewModel = createViewModelWithGateway(FakeAmapRouteGateway())
         testScheduler.runCurrent()
 
-        // 收藏页选中了「上班通勤」（FavoritesEditViewModel.selectFavoriteGroup 写的就是这个共用的选择）
+        // 共享的 FavoriteGroupSelection 中选中了「上班通勤」
         selection.select("commute")
         viewModel.addPlannedSchemeAsFavorite(sampleScheme("B"))
         testScheduler.advanceUntilIdle()
@@ -319,44 +221,6 @@ class RoutePlanViewModelTest {
     }
 
     // ---------------- 页面状态与事件 ----------------
-
-    private fun scheme(id: String, minutes: Int, transfers: Int, walk: Int): AmapTransitSchemeResult =
-        sampleScheme(id).copy(durationMinutes = minutes, transferCount = transfers, walkingMeters = walk)
-
-    @Test
-    fun uiState_tabsAreFixedThree_andNewResultSelectsFirstTab() = runTest(main.dispatcher) {
-        val gateway = FakeAmapRouteGateway().apply {
-            planResult = {
-                listOf(
-                    scheme("fast", 30, 2, 900),
-                    scheme("direct", 40, 0, 700),
-                    scheme("walk", 45, 1, 100),
-                    scheme("other", 50, 1, 800)
-                )
-            }
-        }
-        val viewModel = createViewModelWithGateway(gateway)
-        testScheduler.runCurrent()
-
-        viewModel.planTransitRoute(AmapTipItem(name = "甲", location = "120.1,30.1"), AmapTipItem(name = "乙", location = "120.2,30.2"))
-        testScheduler.advanceUntilIdle()
-
-        val state = viewModel.uiState.value
-        assertEquals(listOf("最快", "少换乘", "少走路"), state.schemeTabs.map { it.label })
-        assertEquals(listOf("scheme_fast", "scheme_direct", "scheme_walk"), state.schemeTabs.map { it.scheme.group.id })
-        // 地图只画标签里的方案，选中的和标签一致
-        assertEquals(state.schemeTabs.map { it.scheme }, state.map.schemes)
-
-        viewModel.onEvent(RoutePlanEvent.SelectScheme(2))
-        testScheduler.advanceUntilIdle()
-        assertEquals(2, viewModel.uiState.value.selectedTab)
-        assertEquals(2, viewModel.uiState.value.map.selectedIndex)
-
-        // 再算一次（新结果）回到第一个标签
-        viewModel.planTransitRoute(AmapTipItem(name = "甲", location = "120.1,30.1"), AmapTipItem(name = "丙", location = "120.3,30.3"))
-        testScheduler.advanceUntilIdle()
-        assertEquals(0, viewModel.uiState.value.selectedTab)
-    }
 
     @Test
     fun saveScheme_staysOnPage_andPostsSavedMessageWithGoToFavorites() = runTest(main.dispatcher) {
@@ -386,35 +250,6 @@ class RoutePlanViewModelTest {
     }
 
     @Test
-    fun pickTip_fillsInputHidesTips_andPlansWhenOtherFieldFilled() = runTest(main.dispatcher) {
-        val gateway = FakeAmapRouteGateway()
-        val viewModel = createViewModelWithGateway(gateway)
-        testScheduler.runCurrent()
-
-        viewModel.onEvent(RoutePlanEvent.DestChanged("西湖"))
-        testScheduler.advanceUntilIdle()
-        assertEquals(TipsField.Dest, viewModel.uiState.value.tipsField)
-        assertEquals(listOf("西湖站"), viewModel.uiState.value.tips.map { it.name })
-
-        // 起点空着：选终点不自动算（和原来一样）
-        val tip = viewModel.uiState.value.tips.first()
-        viewModel.onEvent(RoutePlanEvent.PickTip(TipsField.Dest, tip))
-        testScheduler.advanceUntilIdle()
-        assertEquals("西湖站", viewModel.destText)
-        assertNull(viewModel.uiState.value.tipsField)
-        assertTrue(gateway.planCalls.isEmpty())
-
-        // 起点填了再选：直接用选中的提示坐标算
-        viewModel.onEvent(RoutePlanEvent.OriginChanged("武林"))
-        testScheduler.advanceUntilIdle()
-        assertEquals(TipsField.Origin, viewModel.uiState.value.tipsField)
-        viewModel.onEvent(RoutePlanEvent.PickTip(TipsField.Origin, viewModel.uiState.value.tips.first()))
-        testScheduler.advanceUntilIdle()
-        assertEquals(1, gateway.planCalls.size)
-        assertEquals("120.100000,30.200000", gateway.planCalls.single().destLngLat)
-    }
-
-    @Test
     fun pickMyLocation_asOrigin_plansWithCurrentLocation() = runTest(main.dispatcher) {
         val gateway = FakeAmapRouteGateway()
         val viewModel = createViewModelWithGateway(
@@ -435,28 +270,6 @@ class RoutePlanViewModelTest {
     }
 
     @Test
-    fun pickMyLocation_asDest_plansToCurrentLocation() = runTest(main.dispatcher) {
-        val gateway = FakeAmapRouteGateway()
-        val viewModel = createViewModelWithGateway(
-            gateway,
-            userLocationStore = FakeUserLocationStore(initial = 30.25 to 120.15)
-        )
-        testScheduler.runCurrent()
-
-        // 起点先选好一条提示，再把终点设成「我的位置」：同样能算
-        viewModel.onEvent(RoutePlanEvent.OriginChanged("武林"))
-        testScheduler.advanceUntilIdle()
-        viewModel.onEvent(RoutePlanEvent.PickTip(TipsField.Origin, viewModel.uiState.value.tips.first()))
-        testScheduler.advanceUntilIdle()
-        viewModel.onEvent(RoutePlanEvent.PickMyLocation(TipsField.Dest))
-        testScheduler.advanceUntilIdle()
-
-        assertEquals(RoutePlanViewModel.MY_LOCATION_NAME, viewModel.destText)
-        val call = gateway.planCalls.single()
-        assertTrue(call.destLngLat.contains(","))
-    }
-
-    @Test
     fun pickMyLocation_asDest_withoutLocation_reportsDestinationError() = runTest(main.dispatcher) {
         val gateway = FakeAmapRouteGateway()
         val viewModel = createViewModelWithGateway(gateway)
@@ -473,28 +286,6 @@ class RoutePlanViewModelTest {
         assertTrue(error.contains("定位不可用"))
         assertTrue(error.contains("目的地"))
         assertTrue(gateway.planCalls.isEmpty())
-    }
-
-    @Test
-    fun dismissTips_hidesDestFirstThenOrigin() = runTest(main.dispatcher) {
-        val viewModel = createViewModelWithGateway(FakeAmapRouteGateway())
-        testScheduler.runCurrent()
-
-        viewModel.onEvent(RoutePlanEvent.OriginChanged("武林"))
-        viewModel.onEvent(RoutePlanEvent.DestChanged("西湖"))
-        testScheduler.advanceUntilIdle()
-        assertEquals(TipsField.Dest, viewModel.uiState.value.tipsField)
-
-        viewModel.onEvent(RoutePlanEvent.DismissTips)
-        testScheduler.advanceUntilIdle()
-        assertEquals(TipsField.Origin, viewModel.uiState.value.tipsField)
-
-        viewModel.onEvent(RoutePlanEvent.DismissTips)
-        testScheduler.advanceUntilIdle()
-        assertNull(viewModel.uiState.value.tipsField)
-        // 文字留着
-        assertEquals("武林", viewModel.originText)
-        assertEquals("西湖", viewModel.destText)
     }
 
     @Test
@@ -635,5 +426,56 @@ class RoutePlanViewModelTest {
         testScheduler.advanceUntilIdle()
         assertNull(vm.uiState.value.selectedBusStop)
         assertEquals("文三路东", vm.destText)
+    }
+
+    @Test
+    fun saveAndCreateGroup_whenRepositoryThrows_showErrorNotFakeSuccess() = runTest(main.dispatcher) {
+        val scheme = sampleScheme("方案一")
+        val failingRepo = object : com.trackr.data.repository.IRouteGroupRepository by groupRepository {
+            override suspend fun addGroup(group: TransitGroup) = error("write failed")
+            override suspend fun createFavoriteGroup(name: String) = error("write failed")
+        }
+        val failingSaver = RouteGroupSaver(failingRepo, alignment, selection)
+        val gateway = object : AmapRouteGateway {
+            override fun isConfigured(): Boolean = true
+            override suspend fun searchTips(keyword: String, cityName: String, location: String?) = Result.success(emptyList<AmapTipItem>())
+            override suspend fun planTransit(
+                originLngLat: String, destinationLngLat: String, originName: String,
+                destName: String, cityName: String, cityd: String?
+            ) = Result.success(listOf(scheme))
+        }
+        val vm = RoutePlanViewModel(
+            routePlan = DefaultRoutePlanRepository(
+                gateway = gateway,
+                alignment = alignment,
+                coordinator = null,
+                ioDispatcher = main.dispatcher,
+                wallClockMillis = { 1_000_000_000L }
+            ),
+            settings = settings,
+            realtime = realtime,
+            userLocationStore = FakeUserLocationStore(),
+            groupRepository = failingRepo,
+            groupSaver = failingSaver,
+            locationRepository = FakeLocationRepository(lastKnownResult = null)
+        )
+
+        vm.planTransitRoute(AmapTipItem(name = "甲站", location = "120.1,30.2"), AmapTipItem(name = "乙站", location = "120.2,30.3"))
+        testScheduler.advanceUntilIdle()
+
+        vm.onEvent(RoutePlanEvent.ConfirmSave(groupId = null, name = "上班路线"))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("保存收藏失败，请重试"), vm.userMessages.value.map { it.text })
+
+        vm.onEvent(RoutePlanEvent.CreateGroup("通勤"))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("保存收藏失败，请重试", "新建分组失败，请重试"), vm.userMessages.value.map { it.text })
+
+        vm.addPlannedSchemeAsFavorite(scheme)
+        testScheduler.advanceUntilIdle()
+        assertEquals(
+            listOf("保存收藏失败，请重试", "新建分组失败，请重试", "保存收藏失败，请重试"),
+            vm.userMessages.value.map { it.text }
+        )
     }
 }

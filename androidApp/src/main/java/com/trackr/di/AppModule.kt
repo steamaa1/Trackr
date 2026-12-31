@@ -1,13 +1,19 @@
 package com.trackr.di
 
+import android.util.Log
 import com.trackr.core.data.local.FavoritesStore
 import com.trackr.core.data.local.LineStopsCache
 import com.trackr.core.data.local.ReminderStore
+import com.trackr.core.data.local.SerialWriter
+import com.trackr.core.data.local.TransitLocalSnapshot
 import com.trackr.core.data.local.TransitLocalStore
 import com.trackr.core.data.provider.TransitProviderCoordinator
 import com.trackr.core.data.repository.AmapKeyRepository
 import com.trackr.core.data.repository.DefaultFavoritesRepository
 import com.trackr.core.data.repository.DefaultLocationRepository
+import com.trackr.core.data.repository.DefaultRealtimeRepository
+import com.trackr.core.data.repository.DefaultSearchHistoryRepository
+import com.trackr.core.data.repository.DefaultSettingsRepository
 import com.trackr.core.data.repository.FavoritesRepository
 import com.trackr.core.data.repository.LocationRepository
 import com.trackr.core.data.repository.RealtimeRepository
@@ -15,6 +21,7 @@ import com.trackr.core.data.repository.SearchHistoryRepository
 import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.data.repository.DefaultTrackingRepository
 import com.trackr.core.data.repository.TrackingRepository
+import com.trackr.core.data.repository.UserLocationStore
 import com.trackr.core.domain.platform.AppUpdateInstaller
 import com.trackr.core.domain.platform.LocationSource
 import com.trackr.core.domain.platform.MonotonicClock
@@ -43,12 +50,11 @@ import com.trackr.data.location.AndroidMonotonicClock
 import com.trackr.data.remote.amap.AmapSdkKeySync
 import com.trackr.data.remote.update.AndroidAppUpdateInstaller
 import com.trackr.data.remote.update.GithubUpdateChecker
+import com.trackr.data.repository.AndroidGeocoder
 import com.trackr.data.repository.IRouteGroupRepository
 import com.trackr.data.repository.IScheduledReminderRepository
-import com.trackr.data.repository.ITransitRepository
 import com.trackr.data.repository.RouteGroupRepository
 import com.trackr.data.repository.ScheduledReminderRepository
-import com.trackr.data.repository.TransitRepository
 import com.trackr.service.AndroidTrackingController
 import com.trackr.service.ArrivalAlertNotifier
 import com.trackr.service.LiveProgressNotifier
@@ -61,6 +67,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
@@ -74,11 +81,17 @@ val AppScopeQualifier = named("app")
 /** 本地 JSON 规则数据源专用 HttpClient（双层禁重定向） */
 val RuleHttpClientQualifier = named("rule_http")
 
+/** 设置与搜索历史共享的串行写盘器限定名 */
+val TransitWriterQualifier = named("transit_writer")
+
+/** 启动时一次性读出的设置与搜索历史快照限定名 */
+val TransitSnapshotQualifier = named("transit_snapshot")
+
 /**
  * 应用级依赖。
  *
- * 网络客户端、数据源和三个仓库原来在 TrackrApp.onCreate 里直接 new，现在由 Koin 构建。
- * TrackrApp.onCreate 先取 [StorageBackend]（打开存储、导入旧数据），再按原顺序取三个仓库。
+ * 网络客户端、数据源与仓库由 Koin 统一构建。
+ * TrackrApp.onCreate 在后台 IO 协程预热 [StorageBackend]、收藏与设置仓库，其余按首次访问惰性创建。
  */
 val appModule: Module = module {
     // Ktor（OkHttp 引擎）：总超时 20 秒，连接 12 秒、读 15 秒、写 12 秒，和原来的 OkHttpClient 一样
@@ -124,23 +137,48 @@ val appModule: Module = module {
     // 线路站表磁盘缓存（只用于先显示）
     single<LineStopsCache> { get<StorageBackend>().lineStopsCache }
 
-    single<ITransitRepository> {
-        TransitRepository(
-            context = androidContext(),
-            coordinator = get(),
+    // 设置、搜索历史、收藏与实时查询均直接复用 :core:data 实现
+    single(TransitWriterQualifier) {
+        SerialWriter(get(AppScopeQualifier)).apply {
+            onError = { Log.e("TransitSettings", "Failed to persist transit settings", it) }
+        }
+    }
+    single<TransitLocalSnapshot>(TransitSnapshotQualifier) { runBlocking { get<TransitLocalStore>().load() } }
+    single<SettingsRepository> {
+        DefaultSettingsRepository.create(
             store = get(),
+            writer = get(TransitWriterQualifier),
+            initial = get(TransitSnapshotQualifier)
+        )
+    }
+    single<SearchHistoryRepository> {
+        DefaultSearchHistoryRepository.create(
+            store = get(),
+            writer = get(TransitWriterQualifier),
+            initial = get<TransitLocalSnapshot>(TransitSnapshotQualifier).searchHistory
+        )
+    }
+    // 收藏合一：唯一一份，RouteGroupRepository 也转调它
+    single<DefaultFavoritesRepository> {
+        RouteGroupRepository.openFavorites(get<FavoritesStore>()).apply {
+            val koin = getKoin()
+            onRouteRemoved = { routeId ->
+                koin.get<IScheduledReminderRepository>().removeRemindersForRoute(routeId)
+            }
+        }
+    }
+    single<FavoritesRepository> { get<DefaultFavoritesRepository>() }
+    single<RealtimeRepository> {
+        DefaultRealtimeRepository(
+            coordinator = get(),
+            settings = get(),
             favoritesRepository = get(),
-            writeScope = get(AppScopeQualifier),
+            searchHistory = get(),
+            userLocation = { get<UserLocationStore>().userLocation.value },
+            geocoder = AndroidGeocoder(androidContext()),
             fetchScope = get(AppScopeQualifier)
         )
     }
-    // 收藏合一：唯一一份，TransitRepository 和 RouteGroupRepository 都转调它
-    single<DefaultFavoritesRepository> { RouteGroupRepository.openFavorites(get<FavoritesStore>()) }
-    // 细粒度仓库接口绑定
-    single<SettingsRepository> { get<ITransitRepository>() }
-    single<FavoritesRepository> { get<DefaultFavoritesRepository>() }
-    single<RealtimeRepository> { get<ITransitRepository>() }
-    single<SearchHistoryRepository> { get<ITransitRepository>() }
     single<IScheduledReminderRepository> {
         ScheduledReminderRepository(store = get(), alarms = get())
     }
@@ -151,28 +189,30 @@ val appModule: Module = module {
     // 应用级作用域：SupervisorJob，一个任务失败不影响别的；Koin 关闭时取消
     single<CoroutineScope>(AppScopeQualifier) { CoroutineScope(SupervisorJob() + Dispatchers.Default) } onClose { it?.cancel() }
 
-    // 收藏真变了才同步桌面快捷方式和小组件（原来挂在 MainActivity 的组合里）
+    // 收藏真变了才同步桌面快捷方式和小组件
     single { FavoritesShortcutWidgetSync(androidContext(), get(), get(AppScopeQualifier)) }
     // 桌面小组件取数：所有实例共用一次请求，走 RealtimeRepository 的合并缓存
     single { BusStopWidgetUpdater(favoritesRepository = get(), realtime = get()) }
 
-    // 原来是 object 的有状态组件，改成类后由 Koin 提供唯一实例
+    // 追踪通知与强提醒组件（单例）
     single {
+        val settings = get<SettingsRepository>()
         LiveProgressNotifier(
-            settings = get<SettingsRepository>(),
-            liveNotificationSetting = { get<ITransitRepository>().isLiveNotificationEnabled.value },
+            settings = settings,
+            liveNotificationSetting = { settings.isLiveNotificationEnabled.value },
             nextLegLineNameOf = { legIndex ->
                 get<TrackingRepository>().session.value?.let { TrackingEngine.nextLegLineName(it, legIndex) }
             },
-            showOnLockScreenSetting = { get<ITransitRepository>().showOnLockScreen.value },
-            transitCodeProviderSetting = { get<ITransitRepository>().preferredTransitCodeProvider.value }
+            showOnLockScreenSetting = { settings.showOnLockScreen.value },
+            transitCodeProviderSetting = { settings.preferredTransitCodeProvider.value }
         )
     }
     single {
+        val settings = get<SettingsRepository>()
         ArrivalAlertNotifier(
             liveProgressNotifier = get(),
             // 强提醒的锁屏可见性跟常驻通知共用同一份设置
-            showOnLockScreenSetting = { get<ITransitRepository>().showOnLockScreen.value }
+            showOnLockScreenSetting = { settings.showOnLockScreen.value }
         )
     }
     single<ReminderAlarms> { ReminderAlarmScheduler(androidContext(), get()) }
@@ -209,7 +249,7 @@ val appModule: Module = module {
     // 用户修改 Android Key 后重新注入 SDK
     single { AmapSdkKeySync(get(), get(), get(AppScopeQualifier)) }
 
-    // 原来每个 AboutViewModel 都新建一个检查器，这里保持 factory
+    // 每次检查更新按需创建（factory）
     factory<UpdateChecker> { GithubUpdateChecker(get()) }
     // 应用内更新：下载安装包并调系统安装器，用自己的 HttpClient（不限下载总时长）
     single<AppUpdateInstaller> { AndroidAppUpdateInstaller(androidContext()) } onClose {

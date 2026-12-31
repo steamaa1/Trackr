@@ -3,13 +3,13 @@ package com.trackr.core.data.route
 import com.trackr.core.data.provider.TransitProviderCoordinator
 import com.trackr.core.data.repository.RealtimeRepository
 import com.trackr.core.data.repository.SettingsRepository
+import com.trackr.core.domain.coroutines.suspendRunCatching
 import com.trackr.core.domain.math.RouteProjectionMath
 import com.trackr.core.model.AmapTransitSchemeResult
 import com.trackr.core.model.BusLineDetail
 import com.trackr.core.model.BusLineDirection
 import com.trackr.core.model.BusStop
 import com.trackr.core.model.CandidateLine
-import com.trackr.core.model.EngineMode
 import com.trackr.core.model.TransitCity
 import com.trackr.core.model.TransitGroup
 import com.trackr.core.model.TransitLeg
@@ -70,7 +70,7 @@ class RouteAlignmentService(
     /** 合成候选线路的对齐结果（有界 LRU 内存缓存，避免每次 groups 变化都重新 search + getLineDetail） */
     private val syntheticAlignmentCache = LinkedHashMap<String, AlignmentCacheEntry>(64)
 
-    // 原来是 ConcurrentHashMap；commonMain 里换成加锁的 HashMap，读写语义相同
+    // 加锁保护的 HashMap（commonMain 兼容并发读写）
     private val cacheLock = SynchronizedObject()
 
     /** 方案线路与实时源的匹配结果：[fromStop]/[toStop] 为空表示只对齐了线路，没对齐站序 */
@@ -139,8 +139,8 @@ class RouteAlignmentService(
         lineName: String,
         fromCore: String,
         toCore: String
-    ): SchemeLineMatch? = runCatching {
-        val searchRes = coord.search(city, lineName, settings.engineMode.value)
+    ): SchemeLineMatch? = suspendRunCatching {
+        val searchRes = coord.search(city, lineName, mode = settings.engineMode.value)
         val matchedDirs = searchRes.lines.flatMap { it.directions }.filter { dir ->
             dir.name.contains(lineName) || lineName.contains(dir.name)
         }
@@ -162,7 +162,7 @@ class RouteAlignmentService(
                     it.name.contains(toCore) || toCore.contains(RouteProjectionMath.coreStopName(it.name))
                 }
                 if (fromStop != null && toStop != null && fromStop.order < toStop.order) {
-                    return@runCatching SchemeLineMatch(dir, fromStop, toStop)
+                    return@suspendRunCatching SchemeLineMatch(dir, fromStop, toStop)
                 }
             }
             if (fallback == null) {
@@ -221,9 +221,9 @@ class RouteAlignmentService(
         // 只走一条路径：有 coordinator 时直接搜索（不写搜索历史），否则走仓库；失败不再对同一上游重复请求
         val coord = coordinator
         val searchRes = if (coord != null) {
-            runCatching { coord.search(city, lineName, settings.engineMode.value) }.getOrNull()
+            suspendRunCatching { coord.search(city, lineName, mode = settings.engineMode.value) }.getOrNull()
         } else {
-            runCatching { realtime.search(city, lineName).getOrNull() }.getOrNull()
+            suspendRunCatching { realtime.search(city, lineName).getOrNull() }.getOrNull()
         }
 
         val matchedDirs = searchRes?.lines?.flatMap { it.directions }?.filter { dir ->
@@ -293,13 +293,13 @@ class RouteAlignmentService(
             }
         }
 
-        // 匹配不到真实站序：返回 null，保持未对齐，绝不使用写死的假站序（原先的 1->5）
+        // 匹配不到真实站序：返回 null，保持未对齐，绝不使用写死的假站序
         return null
     }
 
     /** 线路详情统一只走 realtime（仓库层负责去重 / 缓存），失败不再换通道重复请求同一上游 */
     private suspend fun fetchLineDetailOnce(city: TransitCity, dir: BusLineDirection): BusLineDetail? =
-        runCatching {
+        suspendRunCatching {
             realtime.getLineDetail(
                 city = city,
                 lineId = dir.lineId,

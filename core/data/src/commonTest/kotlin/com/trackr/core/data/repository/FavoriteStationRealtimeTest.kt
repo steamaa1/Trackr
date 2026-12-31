@@ -42,7 +42,7 @@ class FavoriteStationRealtimeTest {
         val requests = mutableListOf<StopDetailRequest>()
 
         override fun supportsLine(lineId: String): Boolean = true
-        // 只认数据源的站，免得协调器把请求路由给部分数据源那个空 Provider
+        // 仅处理 CUSTOM 数据源的站点请求
         override fun supportsStop(request: StopDetailRequest): Boolean = sourceType == DataSourceType.CUSTOM
         override fun supportsLocationRadar(): Boolean = false
         override suspend fun getSupportedCities(): List<TransitCity> = emptyList()
@@ -119,7 +119,7 @@ class FavoriteStationRealtimeTest {
         val empty = repo.refreshFavoritesRealtime().getOrThrow().getValue(FavoriteItem.stationKey(station.id))
         assertTrue(empty.lines.isEmpty())
 
-        // 请求失败：不给（首页还是「正在查车」），也不拖累整次刷新
+        // 请求失败时结果中缺少该项，首页据此展示失败，不拖累其他收藏
         provider.fail = true
         val failed = repo.refreshFavoritesRealtime()
         assertTrue(failed.isSuccess)

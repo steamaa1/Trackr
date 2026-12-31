@@ -2,19 +2,18 @@ package com.trackr.core.data.backup
 
 import com.trackr.core.data.repository.FavoritesRepository
 import com.trackr.core.data.repository.SettingsRepository
-import com.trackr.core.domain.platform.ReminderAlarms
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteItem
 import com.trackr.core.model.FavoriteItemRecord
 import com.trackr.core.model.FavoriteItemType
-import com.trackr.core.model.RailMode
-import com.trackr.core.model.ThemeMode
+import com.trackr.core.model.ScheduledReminder
 import com.trackr.core.model.TrackrBackup
 import com.trackr.core.model.TrackrFavoritesBackup
 import com.trackr.core.model.TrackrPreferencesBackup
-import com.trackr.core.model.UiMode
+import com.trackr.core.model.TransitCity
 import com.trackr.data.repository.IScheduledReminderRepository
+import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
 
 /**
@@ -24,7 +23,6 @@ class TrackrBackupService(
     private val settings: SettingsRepository,
     private val favorites: FavoritesRepository,
     private val reminders: IScheduledReminderRepository? = null,
-    private val alarms: ReminderAlarms? = null,
     private val appVersion: String? = null,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
@@ -79,7 +77,8 @@ class TrackrBackupService(
         }
 
         val remindersBackup = if (options.includeReminders && reminders != null) {
-            reminders.reminders.value
+            val validRouteIds = favorites.routes.value.mapTo(HashSet()) { it.id }
+            reminders.reminders.value.filterNot { it.isRouteReminder && it.routeGroupId !in validRouteIds }
         } else {
             null
         }
@@ -127,12 +126,30 @@ class TrackrBackupService(
         )
     }
 
+    /** 恢复前按当前本机数据与 [options] 预计算变更数量与拦截原因，不产生任何写入 */
+    fun previewRestore(
+        backup: TrackrBackup,
+        options: BackupRestoreOptions = BackupRestoreOptions(),
+    ): BackupRestorePreview = planRestore(backup, options).preview
+
     /** 按 [options] 将 [backup] 恢复到各仓库 */
     suspend fun restore(
         backup: TrackrBackup,
         options: BackupRestoreOptions = BackupRestoreOptions(),
     ): BackupRestoreReport {
-        val replace = options.mode == BackupRestoreMode.Replace
+        val plan = planRestore(backup, options)
+        plan.preview.blockingError?.let { message ->
+            when (plan.blockType) {
+                RestoreBlockType.ILLEGAL_STATE -> throw IllegalStateException(message)
+                RestoreBlockType.INVALID_ARGUMENT, null -> throw IllegalArgumentException(message)
+            }
+        }
+
+        val replace = plan.replace
+        val incomingFavs = plan.incomingFavs
+        val incomingReminders = plan.incomingReminders
+        val accepted = plan.acceptedReminders
+
         var restoredDataSource = false
         var restoredCity = false
         var restoredGroupsCount = 0
@@ -140,49 +157,35 @@ class TrackrBackupService(
         var restoredRemindersCount = 0
         var restoredPreferences = false
 
-        // 1. 数据源与模式
-        val incomingSource = backup.dataSource
-        if (options.restoreDataSource) {
-            val currentMode = settings.engineMode.value
-            val currentSource = settings.customSource.value
-            val currentActive = when (currentMode) {
-                EngineMode.CHELAILE, EngineMode.MYGOLBS -> true
-                EngineMode.NONE -> false
-                EngineMode.CUSTOM -> currentSource.isConfigured
+        val reminderPlan = incomingReminders?.let {
+            checkNotNull(reminders) { "当前平台不支持恢复定时提醒" }.prepareRestore(plan.currentReminders, plan.targetReminders)
+        }
+        var overwritten = 0
+        var skipped = 0
+        var removed = 0
+        val completed = mutableListOf<String>()
+        suspend fun step(name: String, action: suspend () -> Unit) {
+            try {
+                action()
+                completed += name
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val done = if (completed.isEmpty()) "" else "已完成${completed.joinToString("、")}。"
+                throw IllegalStateException("${done}${name}未完成（${error.message ?: "未知错误"}），请仅勾选未完成的项目重试", error)
             }
-            val hasUsefulSource = incomingSource != null &&
-                (incomingSource.isConfigured || incomingSource.ruleLibrary.isNotEmpty())
-            var targetSource: CustomSourceConfig? = null
-            var targetMode: EngineMode? = null
-            if (replace) {
-                if (incomingSource != null && hasUsefulSource) {
-                    targetSource = incomingSource.copy(savedRules = incomingSource.ruleLibrary)
-                }
-                targetMode = when {
-                    backup.engineMode != null -> backup.engineMode
-                    targetSource != null -> EngineMode.CUSTOM
-                    else -> null
-                }
-            } else {
-                if (incomingSource != null && hasUsefulSource) {
-                    targetSource = mergeDataSource(current = currentSource, incoming = incomingSource)
-                }
-                val effectiveSource = targetSource ?: currentSource
-                targetMode = when {
-                    backup.engineMode != null && !currentActive -> backup.engineMode
-                    backup.engineMode == null && !currentActive && effectiveSource.isConfigured -> EngineMode.CUSTOM
-                    else -> null
-                }
-            }
-            if (targetSource != null) settings.setCustomSource(targetSource)
-            if (targetMode != null) settings.setEngineMode(targetMode)
-            restoredDataSource = targetSource != null || targetMode != null
         }
 
-        // 2. 收藏与分组
-        val incomingFavs = backup.favorites
-        if (options.restoreFavorites && incomingFavs != null) {
-            favorites.restoreFavorites(
+        val targetSource = plan.targetDataSource
+        val targetMode = plan.targetEngineMode
+        if (targetSource != null || targetMode != null) step("数据源") {
+            if (targetSource != null) settings.persistCustomSource(targetSource)
+            if (targetMode != null) settings.persistEngineMode(targetMode)
+            restoredDataSource = true
+        }
+
+        if (incomingFavs != null) step("收藏与分组") {
+            val counts = favorites.restoreFavorites(
                 stops = incomingFavs.stops,
                 routes = incomingFavs.routes,
                 stations = incomingFavs.stations,
@@ -190,71 +193,36 @@ class TrackrBackupService(
                 items = incomingFavs.items,
                 replace = replace,
             )
-            restoredGroupsCount = incomingFavs.groups.size
-            restoredFavoritesCount = incomingFavs.totalFavoritesCount
+            restoredGroupsCount = counts.groups
+            restoredFavoritesCount = counts.favorites
+            overwritten += counts.overwritten
+            removed += counts.removed
+            skipped += (incomingFavs.groups.size + incomingFavs.totalFavoritesCount - counts.groups - counts.favorites).coerceAtLeast(0)
         }
 
-        // 3. 定时提醒
-        val incomingReminders = backup.reminders
-        if (options.restoreReminders && incomingReminders != null && reminders != null) {
-            if (replace) {
-                val incomingIds = incomingReminders.mapTo(HashSet()) { it.id }
-                reminders.reminders.value
-                    .filterNot { it.id in incomingIds }
-                    .forEach { old ->
-                        alarms?.cancel(old.id)
-                        reminders.deleteReminder(old.id)
-                    }
-                incomingReminders.forEach { reminder ->
-                    reminders.saveReminder(reminder)
-                    if (reminder.enabled) alarms?.schedule(reminder) else alarms?.cancel(reminder.id)
-                }
-                restoredRemindersCount = incomingReminders.size
-            } else {
-                val existingIds = reminders.reminders.value.mapTo(HashSet()) { it.id }
-                val added = incomingReminders.filterNot { it.id in existingIds }
-                added.forEach { reminder ->
-                    reminders.saveReminder(reminder)
-                    if (reminder.enabled) alarms?.schedule(reminder) else alarms?.cancel(reminder.id)
-                }
-                restoredRemindersCount = added.size
+        if (reminderPlan != null) step("定时提醒") {
+            val currentRoutes = favorites.routes.value.mapTo(HashSet()) { it.id }
+            require(accepted.none { it.isRouteReminder && it.routeGroupId !in currentRoutes }) {
+                "定时提醒引用的路线在恢复过程中已变化，请确认收藏路线后重试"
             }
+            reminderPlan.commit()
+            restoredRemindersCount = accepted.size
+            overwritten += plan.reminderCounts.overwritten
+            removed += plan.reminderCounts.removed
+            skipped += plan.reminderCounts.skipped
         }
 
         // 4. 城市（恢复数据源或偏好时一并恢复，合并模式下仅当本机尚未选过城市时才覆盖）
-        val city = backup.selectedCity
-        if (city != null && (options.restorePreferences || options.restoreDataSource)) {
-            if (replace || !settings.hasSavedCity.value) {
-                settings.selectCity(city)
-                restoredCity = true
-            }
+        val city = plan.targetCity
+        if (city != null) step("城市") {
+            settings.persistCity(city)
+            restoredCity = true
         }
 
         // 5. 偏好设置与自定义配色
-        val incomingPrefs = backup.preferences
-        if (options.restorePreferences && incomingPrefs != null) {
-            incomingPrefs.preferredTransitCodeProvider?.let { settings.setPreferredTransitCodeProvider(it) }
-            incomingPrefs.showTransitCodeButton?.let { settings.setShowTransitCodeButton(it) }
-            incomingPrefs.autoStopAfterBoarding?.let { settings.setAutoStopAfterBoarding(it) }
-            incomingPrefs.voiceAlerts?.let { settings.setVoiceAlerts(it) }
-            incomingPrefs.sortLinesByArrival?.let { settings.setSortLinesByArrival(it) }
-            incomingPrefs.favoritesCurrentCityOnly?.let { settings.setFavoritesCurrentCityOnly(it) }
-            incomingPrefs.nearbyStopsCount?.let { settings.setNearbyStopsCount(it) }
-            incomingPrefs.isLiveNotificationEnabled?.let { settings.setLiveNotificationEnabled(it) }
-            incomingPrefs.showOnLockScreen?.let { settings.setShowOnLockScreen(it) }
-            incomingPrefs.alertThresholdStops?.let { settings.setAlertThresholdStops(it) }
-            incomingPrefs.uiMode?.let { name ->
-                UiMode.entries.firstOrNull { it.name == name }?.let { settings.setUiMode(it) }
-            }
-            incomingPrefs.railMode?.let { name ->
-                RailMode.entries.firstOrNull { it.name == name }?.let { settings.setRailMode(it) }
-            }
-            incomingPrefs.themeMode?.let { name ->
-                ThemeMode.entries.firstOrNull { it.name == name }?.let { settings.setThemeMode(it) }
-            }
-            incomingPrefs.themeColors?.let { settings.setThemeColors(it) }
-            incomingPrefs.customColorThemes?.let { settings.setCustomColorThemes(it) }
-            incomingPrefs.uxProfile?.let { settings.setUxProfile(it) }
+        val incomingPrefs = plan.targetPreferences
+        if (incomingPrefs != null) step("偏好设置") {
+            settings.restorePreferences(incomingPrefs)
             restoredPreferences = true
         }
 
@@ -265,8 +233,261 @@ class TrackrBackupService(
             restoredFavoritesCount = restoredFavoritesCount,
             restoredRemindersCount = restoredRemindersCount,
             restoredPreferences = restoredPreferences,
+            overwrittenCount = overwritten,
+            skippedCount = skipped,
+            removedCount = removed,
+            restoredFavorites = incomingFavs != null,
+            restoredReminders = incomingReminders != null,
+            skippedOrphanedRemindersCount = plan.preview.skippedOrphanedRemindersCount,
         )
     }
+
+    private enum class RestoreBlockType {
+        INVALID_ARGUMENT,
+        ILLEGAL_STATE,
+    }
+
+    private data class CollectionCounts(
+        val added: Int = 0,
+        val overwritten: Int = 0,
+        val skipped: Int = 0,
+        val removed: Int = 0,
+    )
+
+    private data class RestorePlan(
+        val replace: Boolean,
+        val targetDataSource: CustomSourceConfig?,
+        val targetEngineMode: EngineMode?,
+        val targetCity: TransitCity?,
+        val targetPreferences: TrackrPreferencesBackup?,
+        val incomingFavs: TrackrFavoritesBackup?,
+        val incomingReminders: List<ScheduledReminder>?,
+        val currentReminders: List<ScheduledReminder>,
+        val acceptedReminders: List<ScheduledReminder>,
+        val targetReminders: List<ScheduledReminder>,
+        val reminderCounts: CollectionCounts,
+        val preview: BackupRestorePreview,
+        val blockType: RestoreBlockType?,
+    )
+
+    private fun planRestore(
+        backup: TrackrBackup,
+        options: BackupRestoreOptions,
+    ): RestorePlan {
+        val replace = options.mode == BackupRestoreMode.Replace
+        val incomingFavs = backup.favorites.takeIf { options.restoreFavorites }
+        val incomingReminders = backup.reminders.takeIf { options.restoreReminders }
+
+        val current = reminders?.reminders?.value.orEmpty()
+        val existingIds = current.mapTo(HashSet()) { it.id }
+        val replacingRoutes = replace && incomingFavs != null
+        val currentLocalRouteIds = favorites.routes.value.mapTo(HashSet()) { it.id }
+        val backupRouteIds = backup.favorites?.routes.orEmpty().mapTo(HashSet()) { it.id }
+        val postRestoreRoutes = buildSet {
+            if (!replacingRoutes) addAll(currentLocalRouteIds)
+            incomingFavs?.routes?.forEach { add(it.id) }
+        }
+
+        val uniqueReminders = incomingReminders.orEmpty().distinctBy { it.id }
+        val reminderCandidates = if (replace) uniqueReminders else uniqueReminders.filterNot { it.id in existingIds }
+        val missingRoutes: List<ScheduledReminder>
+        val accepted: List<ScheduledReminder>
+        if (incomingReminders != null) {
+            val (missing, valid) = reminderCandidates.partition {
+                it.isRouteReminder && it.routeGroupId !in postRestoreRoutes
+            }
+            missingRoutes = missing
+            accepted = valid
+        } else {
+            missingRoutes = emptyList()
+            accepted = emptyList()
+        }
+        val skippedOrphanedRemindersCount = missingRoutes.size
+        val targetReminders = if (replace && incomingReminders != null) accepted else current + accepted
+
+        var blockingError: String? = null
+        var blockType: RestoreBlockType? = null
+        when {
+            incomingReminders != null &&
+                !options.restoreFavorites &&
+                missingRoutes.any { it.routeGroupId in backupRouteIds } -> {
+                blockingError = "定时提醒引用了恢复后不存在的路线，请同时恢复对应收藏，或先处理关联提醒"
+                blockType = RestoreBlockType.INVALID_ARGUMENT
+            }
+            replace &&
+                incomingReminders != null &&
+                incomingReminders.isNotEmpty() &&
+                accepted.isEmpty() -> {
+                blockingError = "备份中的 ${missingRoutes.size} 条定时提醒均引用了本机不存在的路线，无法直接覆盖现有提醒；请同时恢复对应收藏、改用合并模式或取消勾选定时提醒"
+                blockType = RestoreBlockType.INVALID_ARGUMENT
+            }
+            replacingRoutes &&
+                incomingReminders == null &&
+                current.any {
+                    it.isRouteReminder &&
+                        it.routeGroupId in currentLocalRouteIds &&
+                        it.routeGroupId !in postRestoreRoutes
+                } -> {
+                blockingError = "定时提醒引用了恢复后不存在的路线，请同时恢复对应收藏，或先处理关联提醒"
+                blockType = RestoreBlockType.INVALID_ARGUMENT
+            }
+            incomingReminders != null && accepted.any { !isValidReminder(it) } -> {
+                blockingError = "备份含无效的提醒编号、时间或重复日期"
+                blockType = RestoreBlockType.INVALID_ARGUMENT
+            }
+            incomingReminders != null && reminders == null -> {
+                blockingError = "当前平台不支持恢复定时提醒"
+                blockType = RestoreBlockType.ILLEGAL_STATE
+            }
+        }
+
+        val favCounts = computeFavoritesCounts(incomingFavs, replace)
+        val reminderCounts = computeRemindersCounts(
+            incomingReminders = incomingReminders,
+            existingIds = existingIds,
+            accepted = accepted,
+            replace = replace,
+        )
+
+        val incomingSource = backup.dataSource
+        val targetSource = if (options.restoreDataSource && incomingSource != null &&
+            (incomingSource.isConfigured || incomingSource.ruleLibrary.isNotEmpty())) {
+            val candidateSource = if (replace) {
+                incomingSource.copy(savedRules = incomingSource.ruleLibrary)
+            } else {
+                mergeDataSource(current = settings.customSource.value, incoming = incomingSource)
+            }
+            candidateSource.takeIf { it != settings.customSource.value }
+        } else {
+            null
+        }
+        val currentMode = settings.engineMode.value
+        val currentSource = settings.customSource.value
+        val currentActive = when (currentMode) {
+            EngineMode.CHELAILE, EngineMode.MYGOLBS -> true
+            EngineMode.NONE -> false
+            EngineMode.CUSTOM -> currentSource.isConfigured
+        }
+        val targetEngineMode = if (!options.restoreDataSource) {
+            null
+        } else if (replace) {
+            when {
+                backup.engineMode != null -> backup.engineMode
+                targetSource != null -> EngineMode.CUSTOM
+                else -> null
+            }
+        } else {
+            val effectiveSource = targetSource ?: currentSource
+            when {
+                backup.engineMode != null && !currentActive -> backup.engineMode
+                backup.engineMode == null && !currentActive && effectiveSource.isConfigured -> EngineMode.CUSTOM
+                else -> null
+            }
+        }
+        val targetCity = backup.selectedCity?.takeIf {
+            (options.restorePreferences || options.restoreDataSource) &&
+                (replace || !settings.hasSavedCity.value)
+        }
+        val targetPreferences = backup.preferences?.takeIf { options.restorePreferences }
+
+        val preview = BackupRestorePreview(
+            hasCollectionPreview = incomingFavs != null || incomingReminders != null,
+            addedCount = favCounts.added + reminderCounts.added,
+            overwrittenCount = favCounts.overwritten + reminderCounts.overwritten,
+            skippedCount = favCounts.skipped + reminderCounts.skipped,
+            removedCount = favCounts.removed + reminderCounts.removed,
+            skippedOrphanedRemindersCount = skippedOrphanedRemindersCount,
+            blockingError = blockingError,
+        )
+
+        return RestorePlan(
+            replace = replace,
+            targetDataSource = targetSource,
+            targetEngineMode = targetEngineMode,
+            targetCity = targetCity,
+            targetPreferences = targetPreferences,
+            incomingFavs = incomingFavs,
+            incomingReminders = incomingReminders,
+            currentReminders = current,
+            acceptedReminders = accepted,
+            targetReminders = targetReminders,
+            reminderCounts = reminderCounts,
+            preview = preview,
+            blockType = blockType,
+        )
+    }
+
+    private fun computeFavoritesCounts(
+        incomingFavs: TrackrFavoritesBackup?,
+        replace: Boolean,
+    ): CollectionCounts {
+        if (incomingFavs == null) return CollectionCounts()
+        val previousGroupIds = favorites.favoriteGroups.value.mapTo(HashSet()) { it.id }
+        val previousItemKeys = favorites.favoriteItems.value.mapTo(HashSet()) { it.key }
+        val uniqueGroupIds = incomingFavs.groups.mapTo(HashSet()) { it.id }
+        val uniqueItemKeys = buildSet {
+            incomingFavs.stops.forEach { add(FavoriteItem.stopKey(it.id)) }
+            incomingFavs.stations.forEach { add(FavoriteItem.stationKey(it.id)) }
+            incomingFavs.routes.forEach { add(FavoriteItem.routeKey(it.id)) }
+        }
+        val addedGroups = uniqueGroupIds.count { it !in previousGroupIds }
+        val addedItems = uniqueItemKeys.count { it !in previousItemKeys }
+        val added = addedGroups + addedItems
+        val totalIncoming = incomingFavs.groups.size + incomingFavs.totalFavoritesCount
+        return if (replace) {
+            val restoredTotal = uniqueGroupIds.size + uniqueItemKeys.size
+            val overwritten = restoredTotal - added
+            val removed = previousGroupIds.count { it !in uniqueGroupIds } +
+                previousItemKeys.count { it !in uniqueItemKeys }
+            val skipped = (totalIncoming - restoredTotal).coerceAtLeast(0)
+            CollectionCounts(
+                added = added,
+                overwritten = overwritten,
+                skipped = skipped,
+                removed = removed,
+            )
+        } else {
+            val skipped = (totalIncoming - added).coerceAtLeast(0)
+            CollectionCounts(
+                added = added,
+                overwritten = 0,
+                skipped = skipped,
+                removed = 0,
+            )
+        }
+    }
+
+    private fun computeRemindersCounts(
+        incomingReminders: List<ScheduledReminder>?,
+        existingIds: Set<String>,
+        accepted: List<ScheduledReminder>,
+        replace: Boolean,
+    ): CollectionCounts {
+        if (incomingReminders == null) return CollectionCounts()
+        val overwritten = accepted.count { it.id in existingIds }
+        val added = (accepted.size - overwritten).coerceAtLeast(0)
+        val removed = if (replace) {
+            val acceptedIds = accepted.mapTo(HashSet()) { it.id }
+            existingIds.count { it !in acceptedIds }
+        } else {
+            0
+        }
+        val skipped = (incomingReminders.size - accepted.size).coerceAtLeast(0)
+        return CollectionCounts(
+            added = added,
+            overwritten = overwritten,
+            skipped = skipped,
+            removed = removed,
+        )
+    }
+
+    private fun isValidReminder(reminder: ScheduledReminder): Boolean =
+        reminder.id.isNotBlank() &&
+            reminder.hour in 0..23 &&
+            reminder.minute in 0..59 &&
+            reminder.daysOfWeek.all { it in 1..7 } &&
+            ((reminder.endHour == null && reminder.endMinute == null) ||
+                (reminder.endHour in 0..23 && reminder.endMinute in 0..59))
 
     private fun stripTokens(config: CustomSourceConfig): CustomSourceConfig = config.copy(
         token = "",

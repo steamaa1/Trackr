@@ -6,15 +6,18 @@ import com.trackr.core.data.backup.BackupExportOptions
 import com.trackr.core.data.backup.BackupParseResult
 import com.trackr.core.data.backup.BackupRestoreMode
 import com.trackr.core.data.backup.BackupRestoreOptions
+import com.trackr.core.data.backup.BackupRestorePreview
 import com.trackr.core.data.backup.TrackrBackupCodec
 import com.trackr.core.data.backup.TrackrBackupService
 import com.trackr.core.data.repository.FavoritesRepository
 import com.trackr.core.data.repository.SettingsRepository
+import com.trackr.core.domain.coroutines.suspendRunCatching
 import com.trackr.core.model.CustomSourceConfig
 import com.trackr.core.model.CustomSourceMode
 import com.trackr.core.model.EngineMode
 import com.trackr.core.model.dataSourceStatus
 import com.trackr.data.repository.IScheduledReminderRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class BackupTab { Export, Restore }
 
@@ -37,6 +41,7 @@ data class LocalDataSnapshotSummary(
     val stationsCount: Int = 0,
     val routesCount: Int = 0,
     val remindersCount: Int = 0,
+    val routeRemindersCount: Int = 0,
 ) {
     val hasDataSource: Boolean get() = activeSourceLabel != null || savedRulesCount > 0
     val totalFavoritesCount: Int get() = stopsCount + stationsCount + routesCount
@@ -51,15 +56,22 @@ data class BackupUiState(
     val importFileError: String? = null,
     val parsedBackup: BackupParseResult? = null,
     val restoreOptions: BackupRestoreOptions = BackupRestoreOptions(),
+    val restorePreview: BackupRestorePreview? = null,
     val restoring: Boolean = false,
     val userMessages: List<UserMessage> = emptyList(),
 ) {
     val canExport: Boolean get() = exportOptions.hasAnySelected
 
+    val showRouteReminderExportWarning: Boolean
+        get() = exportOptions.includeReminders &&
+            !exportOptions.includeFavorites &&
+            localSummary.routeRemindersCount > 0
+
     val canRestore: Boolean
         get() {
             val success = parsedBackup as? BackupParseResult.Success ?: return false
             if (restoring) return false
+            if (restorePreview?.blockingError != null) return false
             val s = success.summary
             val opts = restoreOptions
             return (opts.restoreDataSource && s.hasDataSource) ||
@@ -121,13 +133,20 @@ class BackupViewModel(
 
     private val draft = MutableStateFlow(BackupDraft())
 
-    private val favoritesSummaryFlow = combine(
+    private val favoritesSnapshotFlow = combine(
         favorites.favoriteGroups,
         favorites.favorites,
         favorites.favoriteStations,
         favorites.routes,
-    ) { groups, stops, stations, routes ->
-        FavoritesCounts(groups.size, stops.size, stations.size, routes.size)
+        // 收藏键变化也要刷新覆盖预览，即使各类数量不变。
+        favorites.favoriteItems,
+    ) { groups, stops, stations, routes, _ ->
+        FavoritesSnapshot(
+            groups = groups.size,
+            stops = stops.size,
+            stations = stations.size,
+            routes = routes.size,
+        )
     }
 
     private val dataSourceFlow = combine(settings.engineMode, settings.customSource) { mode, source ->
@@ -138,25 +157,36 @@ class BackupViewModel(
         dataSourceFlow,
         settings.selectedCity,
         settings.hasSavedCity,
-        favoritesSummaryFlow,
+        favoritesSnapshotFlow,
         reminders?.reminders ?: flowOf(emptyList()),
-    ) { dataSource, city, hasCity, favCounts, reminderList ->
-        buildLocalSummary(dataSource.first, dataSource.second, city.cityName.takeIf { hasCity }, favCounts, reminderList.size)
+    ) { dataSource, city, hasCity, favSnapshot, reminderList ->
+        buildLocalSummary(
+            engineMode = dataSource.first,
+            source = dataSource.second,
+            cityName = city.cityName.takeIf { hasCity },
+            favSnapshot = favSnapshot,
+            remindersCount = reminderList.size,
+            routeRemindersCount = reminderList.count { it.isRouteReminder },
+        )
     }
 
     val uiState: StateFlow<BackupUiState> = combine(
         draft,
         localSummaryFlow,
-    ) { d, summary ->
+    ) { d, local ->
+        val restorePreview = (d.parsedBackup as? BackupParseResult.Success)?.let { success ->
+            backupService.previewRestore(success.backup, d.restoreOptions)
+        }
         BackupUiState(
             tab = d.tab,
-            localSummary = summary,
+            localSummary = local,
             exportOptions = d.exportOptions,
             importJson = d.importJson,
             importFileName = d.importFileName,
             importFileError = d.importFileError,
             parsedBackup = d.parsedBackup,
             restoreOptions = d.restoreOptions,
+            restorePreview = restorePreview,
             restoring = d.restoring,
             userMessages = d.messages,
         )
@@ -168,21 +198,22 @@ class BackupViewModel(
                 engineMode = settings.engineMode.value,
                 source = settings.customSource.value,
                 cityName = settings.selectedCity.value.cityName.takeIf { settings.hasSavedCity.value },
-                favCounts = FavoritesCounts(
+                favSnapshot = FavoritesSnapshot(
                     groups = favorites.favoriteGroups.value.size,
                     stops = favorites.favorites.value.size,
                     stations = favorites.favoriteStations.value.size,
                     routes = favorites.routes.value.size,
                 ),
                 remindersCount = reminders?.reminders?.value?.size ?: 0,
+                routeRemindersCount = reminders?.reminders?.value?.count { it.isRouteReminder } ?: 0,
             ),
         ),
     )
 
     /** 按当前勾选范围即时序列化导出 JSON（避免放入 UiState 引发无谓重组） */
-    fun buildExportJson(): String {
+    suspend fun buildExportJson(): String {
         val backup = backupService.createBackup(draft.value.exportOptions)
-        return TrackrBackupCodec.encode(backup)
+        return withContext(Dispatchers.Default) { TrackrBackupCodec.encode(backup) }
     }
 
     fun suggestedExportFileName(): String = "trackr-backup.json"
@@ -279,15 +310,16 @@ class BackupViewModel(
         val options = draft.value.restoreOptions
         draft.update { it.copy(restoring = true) }
         viewModelScope.launch {
-            try {
-                val report = backupService.restore(parsed.backup, options)
+            suspendRunCatching {
+                backupService.restore(parsed.backup, options)
+            }.onSuccess { report ->
                 draft.update {
                     it.copy(
                         restoring = false,
                         messages = it.messages.plusMessage(report.formatMessage()),
                     )
                 }
-            } catch (e: Exception) {
+            }.onFailure { e ->
                 draft.update {
                     it.copy(
                         restoring = false,
@@ -317,7 +349,7 @@ class BackupViewModel(
         )
     }
 
-    private data class FavoritesCounts(
+    private data class FavoritesSnapshot(
         val groups: Int,
         val stops: Int,
         val stations: Int,
@@ -328,8 +360,9 @@ class BackupViewModel(
         engineMode: EngineMode,
         source: CustomSourceConfig,
         cityName: String?,
-        favCounts: FavoritesCounts,
+        favSnapshot: FavoritesSnapshot,
         remindersCount: Int,
+        routeRemindersCount: Int,
     ): LocalDataSnapshotSummary {
         val rules = source.ruleLibrary
         val status = dataSourceStatus(engineMode, source)
@@ -340,11 +373,12 @@ class BackupViewModel(
             savedRulesCount = rules.size,
             hasTokens = hasTokens,
             cityName = cityName,
-            groupsCount = favCounts.groups,
-            stopsCount = favCounts.stops,
-            stationsCount = favCounts.stations,
-            routesCount = favCounts.routes,
+            groupsCount = favSnapshot.groups,
+            stopsCount = favSnapshot.stops,
+            stationsCount = favSnapshot.stations,
+            routesCount = favSnapshot.routes,
             remindersCount = remindersCount,
+            routeRemindersCount = routeRemindersCount,
         )
     }
 }

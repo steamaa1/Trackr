@@ -1,4 +1,5 @@
-// :feature:me：我的（设置、定时提醒编辑、高德 Key、关于），页面全部在 commonMain。
+// :feature:me：我的、高德 Key、备份与恢复、关于；
+// 页面全部在 commonMain，androidMain/iosMain 放后台定位权限申请。
 // 共用依赖由约定插件 trackr.kmp.feature 提供。
 plugins {
     alias(libs.plugins.trackr.kmp.feature)
@@ -14,8 +15,6 @@ kotlin {
         commonMain.dependencies {
             // 设计系统的图标（com.trackr.core.designsystem.resources.Res）要用 vectorResource
             implementation(libs.compose.mp.components.resources)
-            // 本地 JSON 规则静态校验与域名隐私审计（RuleValidator）
-            implementation(project(":core:network"))
         }
     }
 }

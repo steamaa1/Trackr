@@ -5,6 +5,7 @@ import com.trackr.core.data.repository.AmapRouteGateway
 import com.trackr.core.data.repository.AmapSignatureMismatch
 import com.trackr.core.data.repository.RoutePlanRepository
 import com.trackr.core.data.repository.SettingsRepository
+import com.trackr.core.domain.coroutines.suspendRunCatching
 import com.trackr.core.domain.math.CoordTransform
 import com.trackr.core.domain.math.RouteProjectionMath
 import com.trackr.core.model.AmapBusStopItem
@@ -12,7 +13,6 @@ import com.trackr.core.model.AmapTipItem
 import com.trackr.core.model.AmapTransitSchemeResult
 import com.trackr.core.model.BusStop
 import com.trackr.core.model.CandidateLine
-import com.trackr.core.model.EngineMode
 import com.trackr.core.model.GeoPoint
 import com.trackr.core.model.GroupCategory
 import com.trackr.core.model.NearbyStop
@@ -24,6 +24,7 @@ import com.trackr.core.network.provider.model.StopDetailRequest
 import com.trackr.core.network.remote.amap.AmapLruCache
 import com.trackr.core.network.remote.amap.AmapTransitApiClient
 import com.trackr.core.network.remote.common.formatFixed
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -200,7 +201,7 @@ class DefaultRoutePlanRepository(
     private suspend fun searchLocalStopTips(keyword: String, city: TransitCity): List<AmapTipItem> {
         val coord = coordinator ?: return emptyList()
         return try {
-            val searchRes = coord.search(city, keyword, activeMode())
+            val searchRes = coord.search(city, keyword, mode = activeMode())
             val stopTips = searchRes.stops.map { stop ->
                 // 数据源站点坐标是 WGS-84，传给高德算路前转成 GCJ-02
                 val loc = if (stop.wgsLat != 0.0 && stop.wgsLng != 0.0) {
@@ -227,6 +228,8 @@ class DefaultRoutePlanRepository(
                     )
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             emptyList()
         }
@@ -330,8 +333,8 @@ class DefaultRoutePlanRepository(
                 val destCore = RouteProjectionMath.coreStopName(destination.name)
 
                 val (originSearch, destSearch) = coroutineScope {
-                    val o = async { coord.search(city, origin.name, activeMode()) }
-                    val d = async { coord.search(city, destination.name, activeMode()) }
+                    val o = async { coord.search(city, origin.name, mode = activeMode()) }
+                    val d = async { coord.search(city, destination.name, mode = activeMode()) }
                     o.await() to d.await()
                 }
 
@@ -350,15 +353,23 @@ class DefaultRoutePlanRepository(
                 val (originNearby, destNearby) = coroutineScope {
                     val oTasks = originStops.take(2).map { stop ->
                         async {
-                            runCatching {
-                                coord.getStopDetail(city, StopDetailRequest(stopId = stop.stopId, stopName = stop.name), activeMode())
+                            suspendRunCatching {
+                                coord.getStopDetail(
+                                    city,
+                                    StopDetailRequest(stopId = stop.stopId, stopName = stop.name),
+                                    activeMode()
+                                )
                             }.getOrNull().orEmpty()
                         }
                     }
                     val dTasks = destStops.take(2).map { stop ->
                         async {
-                            runCatching {
-                                coord.getStopDetail(city, StopDetailRequest(stopId = stop.stopId, stopName = stop.name), activeMode())
+                            suspendRunCatching {
+                                coord.getStopDetail(
+                                    city,
+                                    StopDetailRequest(stopId = stop.stopId, stopName = stop.name),
+                                    activeMode()
+                                )
                             }.getOrNull().orEmpty()
                         }
                     }
@@ -425,15 +436,33 @@ class DefaultRoutePlanRepository(
                     val (origDetails, destDetails) = coroutineScope {
                         val oTasks = originLines.take(3).map { l ->
                             async {
-                                runCatching {
-                                    coord.getLineDetail(city, LineDetailRequest(lineId = l.line.lineId, source = l.line.source, lineNameHint = l.line.name, directionHint = l.line.direction), activeMode())
+                                suspendRunCatching {
+                                    coord.getLineDetail(
+                                        city,
+                                        LineDetailRequest(
+                                            lineId = l.line.lineId,
+                                            source = l.line.source,
+                                            lineNameHint = l.line.name,
+                                            directionHint = l.line.direction
+                                        ),
+                                        activeMode()
+                                    )
                                 }.getOrNull()
                             }
                         }
                         val dTasks = destLines.take(3).map { l ->
                             async {
-                                runCatching {
-                                    coord.getLineDetail(city, LineDetailRequest(lineId = l.line.lineId, source = l.line.source, lineNameHint = l.line.name, directionHint = l.line.direction), activeMode())
+                                suspendRunCatching {
+                                    coord.getLineDetail(
+                                        city,
+                                        LineDetailRequest(
+                                            lineId = l.line.lineId,
+                                            source = l.line.source,
+                                            lineNameHint = l.line.name,
+                                            directionHint = l.line.direction
+                                        ),
+                                        activeMode()
+                                    )
                                 }.getOrNull()
                             }
                         }
@@ -530,6 +559,8 @@ class DefaultRoutePlanRepository(
                 }
 
                 schemes.distinctBy { it.title }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 emptyList()
             }

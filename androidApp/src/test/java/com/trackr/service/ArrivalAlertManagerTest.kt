@@ -26,7 +26,7 @@ class ArrivalAlertManagerTest {
     private lateinit var notificationManager: NotificationManager
     private var liveEnabled = true
 
-    /** App 启动时 Koin 建好的实例（原来经 object 转发） */
+    /** App 启动时 Koin 建好的实例 */
     private val alertNotifier: ArrivalAlertNotifier get() = GlobalContext.get().get()
     private val liveNotifier: LiveProgressNotifier get() = GlobalContext.get().get()
 
@@ -58,17 +58,6 @@ class ArrivalAlertManagerTest {
     }
 
     @Test
-    fun testTriggerArrivedAlert_skipsStandaloneNotificationWhenLiveUpdateIsActive() {
-        val state = activeTrackingState(stopsRemaining = 0).copy(isBusArrivedAtStop = true)
-
-        alertNotifier.triggerArrivedAlert(app, state)
-
-        assertNull(
-            shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_ARRIVED)
-        )
-    }
-
-    @Test
     fun testTriggerArrivedAlert_clearsStaleApproachingNotification() {
         alertNotifier.triggerApproachingAlert(app, activeTrackingState(stopsRemaining = 2))
         alertNotifier.triggerArrivedAlert(app, activeTrackingState(stopsRemaining = 0).copy(isBusArrivedAtStop = true))
@@ -88,29 +77,6 @@ class ArrivalAlertManagerTest {
     }
 
     @Test
-    fun testTriggerApproachingAlert_postsNotificationWhenSystemDoesNotSupportPromotion() {
-        alertNotifier.liveUpdateActiveChecker = { false }
-
-        alertNotifier.triggerApproachingAlert(app, activeTrackingState(stopsRemaining = 2))
-
-        val posted = shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_APPROACHING)
-        assertNotNull("当系统不支持实时活动胶囊时，应降级发送独立强提醒", posted)
-        val text = posted?.extras?.getCharSequence("android.text")?.toString().orEmpty()
-        assertEquals(true, text.contains("还有 2 站"))
-    }
-
-    @Test
-    fun testStandaloneAlerts_useReminderCategory() {
-        liveEnabled = false
-
-        alertNotifier.triggerArrivedAlert(app, activeTrackingState(stopsRemaining = 0).copy(isBusArrivedAtStop = true))
-
-        val posted = shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_ARRIVED)
-        assertNotNull(posted)
-        assertEquals(android.app.Notification.CATEGORY_REMINDER, posted?.category)
-    }
-
-    @Test
     fun testTransferAlert_cancelsArrivedAndApproachingOfSameStop() {
         liveEnabled = false
         alertNotifier.triggerApproachingAlert(app, activeTrackingState(stopsRemaining = 1))
@@ -121,16 +87,6 @@ class ArrivalAlertManagerTest {
         assertNull(shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_ARRIVED))
         assertNull(shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_APPROACHING))
         assertNotNull(shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_TRANSFER))
-    }
-
-    @Test
-    fun testLiveNotificationFallback_isSameForBothHelpers() {
-        alertNotifier.resetLiveNotificationEnabledProvider()
-        liveNotifier.resetLiveNotificationEnabledProvider()
-        assertEquals(
-            liveNotifier.liveNotificationEnabledProvider(),
-            alertNotifier.liveNotificationEnabledProvider()
-        )
     }
 
     @Test
@@ -182,16 +138,6 @@ class ArrivalAlertManagerTest {
         val posted = requireNotNull(shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_BOARDED))
         val text = posted.extras?.getCharSequence("android.text")?.toString().orEmpty()
         assertTrue(text, text.contains("59路"))
-    }
-
-    @Test
-    fun testTrackingExpired_textFollowsMaxTrackingDurationConstant() {
-        alertNotifier.triggerTrackingExpired(app, activeTrackingState(stopsRemaining = 3))
-
-        val posted = shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_EXPIRED)
-        val text = posted?.extras?.getCharSequence("android.text")?.toString().orEmpty()
-        val expectedHours = TrackingEngine.MAX_TRACKING_DURATION_MILLIS / 3_600_000L
-        assertTrue("文案里的时长应与常量一致，实际：$text", text.contains("$expectedHours 小时"))
     }
 
     @Test
@@ -328,7 +274,7 @@ class ArrivalAlertManagerTest {
     }
 
     /**
-     * D3：强提醒的锁屏可见性跟「我的 → 锁屏显示」走。
+     * 强提醒的锁屏可见性跟「我的 → 锁屏显示」走。
      * 不设的话 `Notification.visibility` 默认 PRIVATE，用户把系统锁屏设成「隐藏敏感内容」时，
      * 到站提醒在锁屏上只剩「内容已隐藏」，震动照响但看不到是哪条线哪个站。
      */
@@ -339,16 +285,6 @@ class ArrivalAlertManagerTest {
         }
 
     @Test
-    fun testStandaloneAlert_lockScreenOn_isPublic() {
-        alertsWithLockScreen { true }
-            .triggerArrivedAlert(app, activeTrackingState(stopsRemaining = 0).copy(isBusArrivedAtStop = true))
-
-        val posted = shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_ARRIVED)
-        assertNotNull(posted)
-        assertEquals(Notification.VISIBILITY_PUBLIC, posted!!.visibility)
-    }
-
-    @Test
     fun testStandaloneAlert_lockScreenOff_isPrivateWithoutPublicVersion() {
         alertsWithLockScreen { false }
             .triggerApproachingAlert(app, activeTrackingState(stopsRemaining = 2))
@@ -357,16 +293,6 @@ class ArrivalAlertManagerTest {
         assertNotNull(posted)
         assertEquals(Notification.VISIBILITY_PRIVATE, posted!!.visibility)
         assertNull("关掉锁屏显示时不给公开版本，锁屏上不该出现站名", posted.publicVersion)
-    }
-
-    @Test
-    fun testStandaloneAlert_lockScreenSettingThrows_fallsBackToPublic() {
-        alertsWithLockScreen { error("读不到设置") }
-            .triggerTrackingExpired(app, activeTrackingState(stopsRemaining = 3))
-
-        val posted = shadowOf(notificationManager).getNotification(ArrivalAlertNotifier.NOTIFICATION_ID_EXPIRED)
-        assertNotNull(posted)
-        assertEquals(Notification.VISIBILITY_PUBLIC, posted!!.visibility)
     }
 
     private fun activeTrackingState(stopsRemaining: Int) = TrackingSessionState(

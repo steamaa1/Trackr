@@ -3,6 +3,7 @@ package com.trackr.core.testing
 import com.trackr.core.model.CustomColorThemeLibrary
 import com.trackr.core.model.ThemeColors
 import com.trackr.core.data.repository.FavoritesRepository
+import com.trackr.core.data.repository.FavoritesRestoreCounts
 import com.trackr.core.data.repository.LineDetailUpdate
 import com.trackr.core.data.repository.LocationRepository
 import com.trackr.core.data.repository.RealtimeRepository
@@ -24,6 +25,8 @@ import com.trackr.core.model.FavoriteStation
 import com.trackr.core.model.FavoriteStationLine
 import com.trackr.core.model.LineTimetable
 import com.trackr.core.model.NearbyStop
+import com.trackr.core.model.ProvinceCityCatalog
+import com.trackr.core.model.TrackrPreferencesBackup
 import com.trackr.core.model.TransitCity
 import com.trackr.core.model.TransitCodeProvider
 import com.trackr.core.model.TransitGroup
@@ -47,7 +50,7 @@ import kotlinx.coroutines.flow.update
  * 都是内存实现，结果由测试设定；只在单线程测试（runTest）里用。
  */
 
-/** 默认城市：上海（和原 FakeTransitRepository 一致） */
+/** 默认城市：上海 */
 val FAKE_DEFAULT_CITY = TransitCity(cityId = "034", cityName = "上海", pinyin = "shanghai", isHot = true)
 
 class FakeSettingsRepository(
@@ -203,6 +206,49 @@ class FakeSettingsRepository(
 
     override suspend fun setPreferredTransitCodeProvider(provider: TransitCodeProvider) {
         _preferredTransitCodeProvider.value = provider
+    }
+
+    override suspend fun persistCustomSource(config: CustomSourceConfig) {
+        _customSource.value = config.copy(baseUrl = config.normalizedBaseUrl, token = config.token.trim())
+    }
+
+    override suspend fun persistEngineMode(mode: EngineMode) {
+        _engineMode.value = mode
+    }
+
+    override suspend fun persistCity(city: TransitCity) {
+        val effectiveCity = if (city.province.isBlank()) {
+            city.copy(province = ProvinceCityCatalog.inferProvince(city.cityName))
+        } else {
+            city
+        }
+        _selectedCity.value = effectiveCity
+        _hasSavedCity.value = true
+    }
+
+    override suspend fun restorePreferences(preferences: TrackrPreferencesBackup) {
+        preferences.preferredTransitCodeProvider?.let { _preferredTransitCodeProvider.value = it }
+        preferences.showTransitCodeButton?.let { _showTransitCodeButton.value = it }
+        preferences.autoStopAfterBoarding?.let { _autoStopAfterBoarding.value = it }
+        preferences.voiceAlerts?.let { _voiceAlerts.value = it }
+        preferences.sortLinesByArrival?.let { _sortLinesByArrival.value = it }
+        preferences.favoritesCurrentCityOnly?.let { _favoritesCurrentCityOnly.value = it }
+        preferences.nearbyStopsCount?.let { _nearbyStopsCount.value = it.coerceIn(1, 16) }
+        preferences.isLiveNotificationEnabled?.let { _isLiveNotificationEnabled.value = it }
+        preferences.showOnLockScreen?.let { _showOnLockScreen.value = it }
+        preferences.alertThresholdStops?.let { _alertThresholdStops.value = it.coerceIn(1, 3) }
+        preferences.uiMode?.let { name ->
+            UiMode.entries.firstOrNull { it.name == name }?.let { _uiMode.value = it }
+        }
+        preferences.railMode?.let { name ->
+            RailMode.entries.firstOrNull { it.name == name }?.let { _railMode.value = it }
+        }
+        preferences.themeMode?.let { name ->
+            ThemeMode.entries.firstOrNull { it.name == name }?.let { _themeMode.value = it }
+        }
+        preferences.themeColors?.let { _themeColors.value = it.normalized() }
+        preferences.customColorThemes?.let { _customColorThemes.value = it.normalized() }
+        preferences.uxProfile?.let { _uxProfile.value = it }
     }
 }
 
@@ -374,7 +420,9 @@ class FakeFavoritesRepository(
         groups: List<FavoriteGroup>,
         items: List<FavoriteItemRecord>,
         replace: Boolean
-    ) {
+    ): FavoritesRestoreCounts {
+        val beforeGroups = _favoriteGroups.value.mapTo(HashSet()) { it.id }
+        val beforeItems = _favoriteItems.value.mapTo(HashSet()) { it.key }
         if (replace) {
             _favoriteGroups.value = groups.distinctBy { it.id }
                 .sortedBy { it.sortOrder }
@@ -413,6 +461,19 @@ class FakeFavoritesRepository(
             }
         }
         refresh()
+        val addedGroups = _favoriteGroups.value.count { it.id !in beforeGroups }
+        val addedItems = _favoriteItems.value.count { it.key !in beforeItems }
+        return if (replace) {
+            val nextGroupIds = _favoriteGroups.value.mapTo(HashSet()) { it.id }
+            val nextKeys = _favoriteItems.value.mapTo(HashSet()) { it.key }
+            val removed = beforeGroups.count { it !in nextGroupIds } + beforeItems.count { it !in nextKeys }
+            FavoritesRestoreCounts(
+                groups = _favoriteGroups.value.size,
+                favorites = _favoriteItems.value.size,
+                overwritten = _favoriteGroups.value.size + _favoriteItems.value.size - addedGroups - addedItems,
+                removed = removed,
+            )
+        } else FavoritesRestoreCounts(addedGroups, addedItems, 0, 0)
     }
 }
 
@@ -445,7 +506,7 @@ class FakeSearchHistoryRepository(
 
 /**
  * 实时查询 Fake：每个查询返回测试设定的结果。
- * @param currentCity 定位城市默认返回的「当前城市」（原 Fake 返回已选城市）
+ * @param currentCity 定位城市默认返回的「当前城市」
  */
 class FakeRealtimeRepository(
     private val currentCity: () -> TransitCity = { FAKE_DEFAULT_CITY }

@@ -38,8 +38,8 @@ android {
 
     defaultConfig {
         applicationId = "com.github.steamaa1.trackr"
-        versionCode = 30
-        versionName = "0.2.5"
+        versionCode = 31
+        versionName = "0.3.0-beta.1"
 
         buildConfigField("String", "AMAP_WEB_KEY", "\"$amapWebServiceKey\"")
         // 存储开关 USE_NEW_STORE 的默认值（true = Room + DataStore）；运行时可用 files/store_switch 覆盖，见 StoreSwitch
@@ -183,6 +183,9 @@ dependencies {
     testImplementation(project(":feature:route"))
     testImplementation(project(":feature:favorites"))
     testImplementation(project(":feature:me"))
+    testImplementation(project(":feature:reminders"))
+    testImplementation(project(":feature:datasource"))
+    testImplementation(project(":feature:theme"))
     testImplementation(libs.ktor.client.mock)
     testImplementation(platform(libs.koin.bom))
     testImplementation(libs.koin.test)
@@ -194,7 +197,7 @@ dependencies {
     testRuntimeOnly("org.robolectric:android-all:14-robolectric-10818077")
 
     // 仅调试广播复用数据源切换器，release 不引入此直接依赖。
-    debugImplementation(project(":feature:me"))
+    debugImplementation(project(":feature:datasource"))
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.runtime.tracing)

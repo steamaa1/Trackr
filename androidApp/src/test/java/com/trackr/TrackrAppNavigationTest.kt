@@ -5,8 +5,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assertIsSelected
-import com.trackr.core.model.ComponentSlot
-import com.trackr.core.model.ComponentStyle
+import com.trackr.core.model.TabBarStyle
 import androidx.compose.ui.test.onAllNodesWithTag
 import android.Manifest
 import androidx.activity.ComponentActivity
@@ -58,7 +57,6 @@ import com.trackr.ui.screens.search.SearchViewModel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -190,7 +188,7 @@ class TrackrAppNavigationTest {
         runCatching { GlobalContext.get().get<TrackingRepository>().stop() }
     }
 
-    /** 点底栏页签（公交 / 路线 / 我的；「我的」页标题也叫「我的」，所以只认带 Selected 语义的页签） */
+    /** 点底栏页签（公交 / 路线 / 定时 / 我的；「我的」页标题也叫「我的」，所以只认带 Selected 语义的页签） */
     private fun clickTab(label: String) {
         composeTestRule.onNode(hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performClick()
     }
@@ -198,12 +196,6 @@ class TrackrAppNavigationTest {
     private fun pressBack() {
         composeTestRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         composeTestRule.waitForIdle()
-    }
-
-    @Test
-    fun homeAtRoot_isPolling() {
-        launch()
-        assertTrue("首页显示着就在轮询", homeViewModel.isPollingActive)
     }
 
     @Test
@@ -235,48 +227,6 @@ class TrackrAppNavigationTest {
 
         assertTrue("返回首页恢复轮询", homeViewModel.isPollingActive)
         assertEquals("不到 3 秒：不补刷", callsBefore, realtime.nearbyStopsCalls.size)
-    }
-
-    @Test
-    fun favoritesGroup_isChildPageOfHome_andBackReturnsHome() {
-        launch()
-        // 「收藏」不是页签：首页收藏的「编辑」把编辑收藏页压在首页栈上
-        // 底栏页签带 Selected 语义；不应再有叫「收藏」的页签
-        val favoriteTabs = composeTestRule.onAllNodes(
-            hasText("收藏") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
-        ).fetchSemanticsNodes()
-        assertTrue("底栏不应再有「收藏」页签", favoriteTabs.isEmpty())
-        composeTestRule.onNodeWithText("编辑").performClick()
-        composeTestRule.waitForIdle()
-        assertFalse("收藏页盖住首页：首页停轮询", homeViewModel.isPollingActive)
-
-        pressBack()
-        composeTestRule.onNodeWithText("编辑").assertExists()
-        assertTrue(homeViewModel.isPollingActive)
-    }
-
-    @Test
-    fun restoredOntoAnotherTab_newHomeViewModelDoesNotPoll() {
-        // 进程被杀后恢复到「我的」：首页 ViewModel 是新建的（默认开着轮询），首页 Route 没组合，不能一直在后台轮询
-        val restorationTester = StateRestorationTester(composeTestRule)
-        restorationTester.setContent { Content() }
-        composeTestRule.waitForIdle()
-        clickTab("我的")
-        composeTestRule.waitForIdle()
-        val before = homeViewModel
-
-        // 清掉 Activity 级的 ViewModel，模拟进程重建后重新创建
-        composeTestRule.runOnIdle { composeTestRule.activity.viewModelStore.clear() }
-        restorationTester.emulateSavedInstanceStateRestore()
-        composeTestRule.waitForIdle()
-
-        assertNotSame("恢复后是新建的首页 ViewModel", before, homeViewModel)
-        composeTestRule.onNodeWithText("编辑").assertDoesNotExist()
-        assertFalse("首页没显示：新建的首页 ViewModel 不轮询", homeViewModel.isPollingActive)
-
-        clickTab("公交")
-        composeTestRule.waitForIdle()
-        assertTrue("切回首页开始轮询", homeViewModel.isPollingActive)
     }
 
     // ---- deep link（合成返回栈） ----
@@ -329,22 +279,6 @@ class TrackrAppNavigationTest {
         composeTestRule.waitForIdle()
 
         assertOnLineDetail()
-        pressBack()
-        assertOnHomeRoot()
-    }
-
-    @Test
-    fun warmStart_onHomeSubPage_resetsHomeStack_soBackSkipsTheOldSubPage() {
-        launch()
-        composeTestRule.onNodeWithText("搜线路、车站").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("编辑").assertDoesNotExist() // 在搜索页
-
-        composeTestRule.runOnIdle { deepLink = line49Link }
-        composeTestRule.waitForIdle()
-        assertOnLineDetail()
-
-        // 合成返回栈：[首页, 线路详情]，返回直接回首页根页（main 上会先回到搜索页）
         pressBack()
         assertOnHomeRoot()
     }
@@ -455,22 +389,8 @@ class TrackrAppNavigationTest {
     }
 
     @Test
-    fun leavingSearch_andComingBack_startsEmpty() {
-        launch()
-        openSearch()
-        searchField().performTextInput("49")
-        composeTestRule.waitForIdle()
-
-        pressBack()
-        openSearch()
-
-        searchField().assert(hasText("49").not())
-        composeTestRule.onNodeWithText("搜索 上海 公交线路、车站").assertExists()
-    }
-
-    @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun themeComponents_backReturnsToEntryAndReopeningShowsSavedChoice() {
+    fun themeOverride_backReturnsToMeAndReopeningShowsSavedChoice() {
         val appSettings = GlobalContext.get().get<SettingsRepository>()
         val before = appSettings.uxProfile.value
         appSettings.setUxProfile(UxProfile.MaterialDefault)
@@ -481,17 +401,15 @@ class TrackrAppNavigationTest {
                 composeTestRule.onAllNodesWithTag("row_theme_settings").fetchSemanticsNodes().isNotEmpty()
             }
             composeTestRule.onNodeWithTag("row_theme_settings").performScrollTo().performClick()
-            composeTestRule.onNodeWithTag("theme_settings").performScrollToNode(hasTestTag("theme_open_components"))
-            val entry = composeTestRule.onNodeWithTag("theme_open_components")
-            entry.performClick()
-            composeTestRule.onNodeWithTag("theme_Favorites_Bento").assertIsDisplayed().performClick()
+            composeTestRule.onNodeWithTag("theme_settings").performScrollToNode(hasTestTag("theme_tab_bar_FloatingCapsule"))
+            composeTestRule.onNodeWithTag("theme_tab_bar_FloatingCapsule").assertIsDisplayed().performClick()
             composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithTag("theme_Favorites_Bento").assertIsSelected()
-            assertEquals(ComponentStyle.Bento, appSettings.uxProfile.value.components[ComponentSlot.Favorites])
+            composeTestRule.onNodeWithTag("theme_tab_bar_FloatingCapsule").assertIsSelected()
+            assertEquals(TabBarStyle.FloatingCapsule, appSettings.uxProfile.value.tabBarOverride)
             pressBack()
-            entry.assertIsDisplayed().performClick()
-            composeTestRule.onNodeWithTag("theme_Favorites_Bento").assertIsSelected()
-            pressBack()
+            composeTestRule.onNodeWithTag("row_theme_settings").performScrollTo().performClick()
+            composeTestRule.onNodeWithTag("theme_settings").performScrollToNode(hasTestTag("theme_tab_bar_FloatingCapsule"))
+            composeTestRule.onNodeWithTag("theme_tab_bar_FloatingCapsule").assertIsSelected()
             pressBack()
             composeTestRule.onNodeWithText("长辈版").assertExists()
         } finally {

@@ -72,7 +72,14 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.trackr.core.designsystem.component.FullscreenErrorView
 import com.trackr.core.designsystem.component.FullscreenLoadingView
+import com.trackr.core.designsystem.component.TrackrActionBar
+import com.trackr.core.designsystem.component.TrackrActionButton
+import com.trackr.core.designsystem.component.TrackrActionIcon
+import com.trackr.core.designsystem.component.TrackrActionVariant
 import com.trackr.core.designsystem.component.TrackrSurfaceCard
+import com.trackr.core.designsystem.component.TrackrTopBar
+import com.trackr.core.designsystem.component.TrackrTopBarAction
+import com.trackr.core.designsystem.component.TrackrTopBarNavigation
 import com.trackr.core.designsystem.resources.ic_clock
 import com.trackr.core.designsystem.resources.Res
 import com.trackr.core.designsystem.resources.action_back
@@ -99,16 +106,15 @@ import com.trackr.core.model.displayLineNameWithoutDiversion
 import com.trackr.core.model.diversionNote
 import com.trackr.feature.line.resources.Res as LineRes
 import com.trackr.feature.line.resources.line_detail_error
-import com.trackr.feature.line.resources.line_detail_fare
 import com.trackr.feature.line.resources.line_detail_diversion_body
-import com.trackr.feature.line.resources.line_detail_hours
 import com.trackr.feature.line.resources.line_detail_loading
 import com.trackr.feature.line.resources.line_detail_reminder
 import com.trackr.feature.line.resources.line_detail_reverse
-import com.trackr.feature.line.resources.line_detail_stop_count
 import com.trackr.feature.line.resources.line_detail_switching
-import com.trackr.feature.line.resources.line_detail_timetable
 import com.trackr.feature.line.resources.line_detail_track_this
+import com.trackr.feature.line.resources.line_detail_track_short
+import com.trackr.feature.line.resources.line_follow_heading
+import androidx.compose.material3.LocalContentColor
 import com.trackr.feature.line.resources.line_follow_next_none
 import com.trackr.feature.line.resources.line_follow_next_picker_desc
 import com.trackr.feature.line.resources.line_follow_next_picker_title
@@ -134,7 +140,6 @@ import com.trackr.ui.screens.linedetail.components.FollowTrackAction
 import com.trackr.ui.screens.linedetail.components.BusListContent
 import com.trackr.ui.screens.linedetail.components.FavoriteGroupPickerSheet
 import com.trackr.ui.screens.linedetail.components.StationArrivalContent
-import com.trackr.ui.screens.linedetail.components.overflowMarquee
 import kotlin.math.roundToInt
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
@@ -187,8 +192,8 @@ sealed interface LineDetailEvent {
 }
 
 /**
- * 线路详情（v3）：顶栏「返回 · 线路名 · 时钟 · ☆」；方向「始发 → 终点」+「换向」、运营信息 +「时刻表 ›」；
- * 主卡固定在顶部；竖向走向条单独滚动；底栏「主按钮 + 乘车码」；下拉刷新；收藏等一次性提示走提示条。
+ * 线路详情：顶栏「返回 · 线路名 · 时钟 · ☆」；方向「始发 → 终点」、运营信息 +「时刻表 ›」；
+ * 支持横排 / 竖排两种走向条模式（横排默认整页滚动，竖排固定主卡并单独滚走向条）；底栏「主按钮 + 换向 + 乘车码」；下拉刷新；收藏等一次性提示走提示条。
  *
  * 底栏自己让开系统导航栏，列表底部留白 = Scaffold 的 innerPadding（含底栏和导航栏），三键导航下不重叠（issue #2）。
  */
@@ -204,6 +209,12 @@ fun LineDetailScreen(
     val onSelectStop = remember { { stop: BusStop -> currentOnEvent(LineDetailEvent.SelectStop(stop)) } }
     val onFollowBus = remember { { bus: LiveBus -> currentOnEvent(LineDetailEvent.FollowBus(bus)) } }
     val onBackClick = remember { { currentOnEvent(LineDetailEvent.Back) } }
+    val onBackFromPanel = remember { { currentOnEvent(LineDetailEvent.BackFromPanel) } }
+    val onOpenBusList = remember { { currentOnEvent(LineDetailEvent.OpenBusList) } }
+    val onOpenTimetable = remember { { currentOnEvent(LineDetailEvent.OpenTimetable) } }
+    val onRetryRefresh = remember { { currentOnEvent(LineDetailEvent.Refresh(fromPull = false)) } }
+    val onToggleTrackFollowedBus = remember { { currentOnEvent(LineDetailEvent.ToggleTrackFollowedBus) } }
+    val onOpenFollowUpPicker = remember { { currentOnEvent(LineDetailEvent.OpenFollowUpPicker) } }
     val onToggleFavorite = remember { { currentOnEvent(LineDetailEvent.ToggleFavorite) } }
     val onOpenReminder = remember { { currentOnEvent(LineDetailEvent.OpenReminder) } }
     val onToggleTracking = remember { { currentOnEvent(LineDetailEvent.ToggleTracking) } }
@@ -215,9 +226,8 @@ fun LineDetailScreen(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
-    val panel = TrackrTheme.kit.linePanel
+    val isBento = TrackrTheme.componentStyle == com.trackr.core.model.ComponentStyle.Bento
     val dotted = TrackrTheme.layout.routeRail == com.trackr.core.model.RouteRailStyle.DottedMatrix
-    val compactTitle = TrackrTheme.kit.topBar.fixed
     val static = state.static
 
     // 走向条样式是「我的」里的全局设置，线路页不提供切换入口
@@ -293,45 +303,59 @@ fun LineDetailScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TrackrTheme.kit.topBar.Render(bento = {
-                DashTop(
-                    title = static?.line?.displayLineNameWithoutDiversion ?: state.lineNameHint,
-                    subtitle = static?.line?.endStop?.let { "开往  $it" }.orEmpty(),
-                    back = onBackClick,
-                    matrix = true,
-                    titleModifier = Modifier.trackrSharedBounds(key = sharedLineKey).trackrLayoutTrace("shared_line_title"),
-                ) {
-                    if (static != null && state.selectedStop != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surface)
-                                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onToggleFavorite),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            FavoriteStarIcon(
-                                isFavorite = state.isFavorite,
-                                contentDescription = if (state.isFavorite) "取消收藏" else "收藏",
-                                activeTint = MaterialTheme.colorScheme.primary,
-                                inactiveTint = MaterialTheme.colorScheme.onSurface,
-                                size = 20.dp,
-                            )
-                        }
-                        DashIcon(Res.drawable.ic_clock, "定时提醒", onClick = onOpenReminder)
-                    }
-                }
-            }, classic = {
-                LineTopBar(
-                    title = static?.line?.displayLineNameWithoutDiversion?.takeIf { it.isNotBlank() } ?: state.lineNameHint,
-                    isFavorite = state.isFavorite,
-                    actionsEnabled = static != null && state.selectedStop != null,
-                    sharedLineKey = sharedLineKey,
-                    onBack = onBackClick,
-                    onReminder = onOpenReminder,
-                    onToggleFavorite = onToggleFavorite
-                )
-            })
+            val actionsEnabled = static != null && state.selectedStop != null
+            val favoriteLabel = stringResource(if (state.isFavorite) Res.string.action_unfavorite else Res.string.action_favorite)
+            val reminderLabel = stringResource(LineRes.string.line_detail_reminder)
+            val topActions = listOf(
+                TrackrTopBarAction(
+                    contentDescription = reminderLabel,
+                    enabled = actionsEnabled,
+                    iconContent = { size -> TrackrTheme.icons.Timer(contentDescription = reminderLabel, size = size) },
+                    onClick = onOpenReminder,
+                ),
+                TrackrTopBarAction(
+                    contentDescription = favoriteLabel,
+                    enabled = actionsEnabled,
+                    iconContent = { size ->
+                        FavoriteStarIcon(
+                            isFavorite = state.isFavorite,
+                            contentDescription = favoriteLabel,
+                            activeTint = MaterialTheme.colorScheme.primary,
+                            inactiveTint = LocalContentColor.current,
+                            size = size,
+                        )
+                    },
+                    onClick = onToggleFavorite,
+                ),
+            )
+            val line = static?.line
+            val classicDirectionSubtitle = when {
+                line == null -> ""
+                line.startStop.isNotBlank() && line.endStop.isNotBlank() -> "${line.startStop} → ${line.endStop}"
+                line.endStop.isNotBlank() -> stringResource(LineRes.string.line_follow_heading, line.endStop)
+                else -> ""
+            }
+            val bentoDirectionSubtitle = line?.endStop
+                ?.takeIf { it.isNotBlank() }
+                ?.let { stringResource(LineRes.string.line_follow_heading, it) }
+                .orEmpty()
+            TrackrTopBar(
+                title = line?.displayLineNameWithoutDiversion?.takeIf { it.isNotBlank() } ?: state.lineNameHint,
+                subtitle = classicDirectionSubtitle,
+                bentoSubtitle = bentoDirectionSubtitle,
+                navigation = TrackrTopBarNavigation(
+                    contentDescription = stringResource(Res.string.action_back),
+                    onClick = onBackClick,
+                ),
+                actions = topActions,
+                matrixTitle = true,
+                titleModifier = Modifier.trackrSharedBounds(key = sharedLineKey).trackrLayoutTrace("shared_line_title"),
+                classicTitleWeight = FontWeight.Black,
+                classicTitleFontSize = 22.sp,
+                containerColor = MaterialTheme.colorScheme.background,
+                showClassicSubtitle = true,
+                subtitleMarquee = true,
+            )
         },
         bottomBar = {
             if (static != null) {
@@ -415,31 +439,115 @@ fun LineDetailScreen(
                         launchBusShared.cancelPending()
                         busSharedOrigin.clear()
                     }
+                    val detail = rememberLineDetail(static, state.live)
+                    val activeFollowedBus = detail.buses.find { it.busId == state.followedBusId }
+                    val followedBusTransition = rememberFollowedBusTransitionState(
+                        activeMode = state.panelMode,
+                        activeFollowedBusId = state.followedBusId,
+                        activeFollowedBus = activeFollowedBus,
+                    )
+                    val onSelectBusFromList: (LiveBus) -> Unit = { bus ->
+                        val lineId = static.line.lineId
+                        val currentBuses = latestState.live?.buses.orEmpty()
+                        val isUniqueBusId = bus.busId.isNotBlank() &&
+                            currentBuses.count { it.busId == bus.busId } == 1
+                        val key = if (isUniqueBusId) {
+                            TrackrSharedKey.BusItem(lineId, bus.busId)
+                        } else null
+                        launchBusShared(
+                            key != null,
+                            { busSharedOrigin.activate(key) },
+                            {
+                                latestState.panelMode == PanelMode.BUS_LIST &&
+                                    latestStatic.line.lineId == lineId &&
+                                    latestState.live?.buses?.any { it.busId == bus.busId } == true
+                            },
+                            { busSharedOrigin.release(key) },
+                            { onFollowBus(bus) },
+                        )
+                    }
+                    val onBackFromBusList: () -> Unit = {
+                        launchBusShared.cancelPending()
+                        onBackFromPanel()
+                    }
+                    val busListModel = rememberBusListPanelModel(
+                        lineDetail = detail,
+                        selectedStop = state.selectedStop,
+                        onBack = onBackFromBusList,
+                        onSelectBus = onSelectBusFromList,
+                    )
+                    val latestIsHorizontalRail by rememberUpdatedState(isHorizontalRail)
+                    val latestDotted by rememberUpdatedState(dotted)
+                    val pickStop = remember {
+                        {
+                            val stop = latestState.selectedStop
+                            if (stop != null) {
+                                val index = routeRailItemIndex(latestStatic.stops, stop.order)
+                                val target = (index - 2).coerceAtLeast(0)
+                                scope.launch {
+                                    if (latestIsHorizontalRail) {
+                                        val width = if (latestDotted) snapshotFlow { stripScrollState.viewportSize }.first { it > 0 } else 0
+                                        stripScrollState.animateScrollTo(horizontalRailOffsetPx(index, latestDotted, width, density))
+                                    } else {
+                                        listState.animateScrollToItem(target)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val onToggleCollapsed = remember { { cardCollapsed = !cardCollapsed } }
+                    val lineMetaModel = rememberLineMetaModel(
+                        static = static,
+                        onOpenTimetable = onOpenTimetable,
+                    )
+                    val stationArrivalModel = rememberStationArrivalModel(
+                        static = static,
+                        live = live,
+                        selectedStop = state.selectedStop,
+                        isTrackingActive = state.isTrackingThisStop,
+                        onPickStop = pickStop,
+                        onOpenBusList = onOpenBusList,
+                        onToggleCollapsed = onToggleCollapsed,
+                    )
+                    val lineDashboardModel = rememberLineDashboardModel(
+                        station = stationArrivalModel,
+                        meta = lineMetaModel,
+                        static = static,
+                        live = live,
+                        hasError = hasError,
+                        collapsed = cardCollapsed,
+                        isHorizontalRail = isHorizontalRail,
+                        onToggle = onToggleCollapsed,
+                    )
+                    val followModelFor: @Composable (LinePanelKey) -> BusFollowPanelModel = { renderedKey ->
+                        val followedBus = followedBusTransition.busFor(renderedKey)
+                        rememberBusFollowPanelModel(
+                            lineDetail = detail,
+                            followedBus = followedBus,
+                            onBack = onBackFromPanel,
+                            trackAction = followTrackAction(state, followedBus),
+                            onToggleTrackBus = onToggleTrackFollowedBus,
+                            followUpRouteName = state.selectedFollowUpRouteName,
+                            hasFollowUpRoutes = state.followUpRoutes.isNotEmpty(),
+                            onOpenFollowUpPicker = onOpenFollowUpPicker,
+                        )
+                    }
+                    val classicPanelKey = LinePanelKey(
+                        mode = state.panelMode,
+                        collapsed = cardCollapsed,
+                        followedBusId = if (state.panelMode == PanelMode.BUS_FOLLOW) state.followedBusId else null,
+                    )
                     val topBlock: @Composable () -> Unit = {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            if (!compactTitle) DirectionHeader(
-                                static = static,
-                                onOpenTimetable = { onEvent(LineDetailEvent.OpenTimetable) }
-                            )
                             static.line.diversionNote?.let { DiversionBanner(note = it) }
                             if (hasError) {
                                 ErrorBanner(
                                     text = state.errorMessage.orEmpty(),
-                                    onRetry = { onEvent(LineDetailEvent.Refresh(fromPull = false)) }
+                                    onRetry = onRetryRefresh
                                 )
                             }
                             // 主卡：竖排固定在顶部，不跟站点列表一起滚；横排整页一起滚
-                            val pickStop: () -> Unit = {
-                                state.selectedStop?.let { stop ->
-                                    val index = routeRailItemIndex(static.stops, stop.order)
-                                    val target = (index - 2).coerceAtLeast(0)
-                                    scope.launch {
-                                        if (isHorizontalRail) stripScrollState.animateScrollTo(railOffset(index))
-                                        else listState.animateScrollToItem(target)
-                                    }
-                                }
-                            }
-                            panel.Render(bento = {
+                            if (isBento) {
                                 // Dashboard 顶卡仅在到站卡与全部车辆之间切换；
                                 // 进入单车跟随时保持 followBackTo，避免外层退场期间内层同时切回 STATION_CARD。
                                 val dashCardMode = when (state.panelMode) {
@@ -455,32 +563,7 @@ fun LineDetailScreen(
                                 ) { renderedMode ->
                                     when (renderedMode) {
                                         PanelMode.BUS_LIST -> BusListDashboard(
-                                            lineDetail = rememberLineDetail(static, state.live),
-                                            selectedStop = state.selectedStop,
-                                            onBack = {
-                                                launchBusShared.cancelPending()
-                                                onEvent(LineDetailEvent.BackFromPanel)
-                                            },
-                                            onSelectBus = { bus ->
-                                                val lineId = static.line.lineId
-                                                val currentBuses = latestState.live?.buses.orEmpty()
-                                                val isUniqueBusId = bus.busId.isNotBlank() &&
-                                                    currentBuses.count { it.busId == bus.busId } == 1
-                                                val key = if (isUniqueBusId) {
-                                                    TrackrSharedKey.BusItem(lineId, bus.busId)
-                                                } else null
-                                                launchBusShared(
-                                                    key != null,
-                                                    { busSharedOrigin.activate(key) },
-                                                    {
-                                                        latestState.panelMode == PanelMode.BUS_LIST &&
-                                                            latestStatic.line.lineId == lineId &&
-                                                            latestState.live?.buses?.any { it.busId == bus.busId } == true
-                                                    },
-                                                    { busSharedOrigin.release(key) },
-                                                    { onEvent(LineDetailEvent.FollowBus(bus)) },
-                                                )
-                                            },
+                                            model = busListModel,
                                             modifier = if (isHorizontalRail) Modifier else
                                                 Modifier.heightIn(max = cardMaxHeight),
                                             useLazyList = !isHorizontalRail,
@@ -488,37 +571,31 @@ fun LineDetailScreen(
                                         )
 
                                         else -> LineDashboard(
-                                            state, static, cardCollapsed, { cardCollapsed = !cardCollapsed }, onEvent,
+                                            model = lineDashboardModel,
                                             modifier = if (isHorizontalRail) Modifier else
                                                 Modifier.heightIn(max = cardMaxHeight).verticalScroll(rememberScrollState()),
-                                            pick = pickStop
                                         )
                                     }
                                 }
-                            }, classic = {
+                            } else {
+                                LineMetaHeader(meta = lineMetaModel)
                                 HeroCard(
-                                    state = state,
-                                    static = static,
-                                    onEvent = onEvent,
-                                    onPickStop = pickStop,
+                                    panelKey = classicPanelKey,
+                                    lineId = static.line.lineId,
+                                    stationArrivalModel = stationArrivalModel,
+                                    busListModel = busListModel,
+                                    followModelFor = followModelFor,
+                                    busSharedOrigin = busSharedOrigin,
+                                    followedBusTransition = followedBusTransition,
                                     modifier = if (isHorizontalRail) Modifier else Modifier.heightIn(max = cardMaxHeight),
                                     // 横排整页一起滚：主卡不限高，卡内也不再滚一层，否则手势被主卡吃掉、页面滚不动
                                     scrollable = !isHorizontalRail,
-                                    collapsed = cardCollapsed,
-                                    onToggleCollapsed = { cardCollapsed = !cardCollapsed }
                                 )
-                            })
+                            }
                         }
                     }
 
-                    panel.Render(bento = {
-                        val detail = rememberLineDetail(static, state.live)
-                        val activeFollowedBus = detail.buses.find { it.busId == state.followedBusId }
-                        val followedBusTransition = rememberFollowedBusTransitionState(
-                            activeMode = state.panelMode,
-                            activeFollowedBusId = state.followedBusId,
-                            activeFollowedBus = activeFollowedBus,
-                        )
+                    if (isBento) {
                         val dashLayerKey = LinePanelKey(
                             mode = if (state.panelMode == PanelMode.BUS_FOLLOW) PanelMode.BUS_FOLLOW else PanelMode.STATION_CARD,
                             followedBusId = if (state.panelMode == PanelMode.BUS_FOLLOW) state.followedBusId else null,
@@ -534,7 +611,7 @@ fun LineDetailScreen(
                                 busSharedOrigin.release(TrackrSharedKey.BusItem(static.line.lineId, disposedBusId))
                             }
                             if (renderedKey.mode == PanelMode.BUS_FOLLOW) {
-                                val followedBus = followedBusTransition.busFor(renderedKey)
+                                val followModel = followModelFor(renderedKey)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -545,21 +622,14 @@ fun LineDetailScreen(
                                     if (hasError) {
                                         ErrorBanner(
                                             text = state.errorMessage.orEmpty(),
-                                            onRetry = { onEvent(LineDetailEvent.Refresh(fromPull = false)) }
+                                            onRetry = onRetryRefresh
                                         )
                                     }
                                     BusFollowDashboard(
-                                        lineDetail = detail,
-                                        followedBus = followedBus,
-                                        onBack = { onEvent(LineDetailEvent.BackFromPanel) },
+                                        model = followModel,
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(bottom = innerPadding.calculateBottomPadding() + 12.dp),
-                                        trackAction = followTrackAction(state, followedBus),
-                                        onToggleTrackBus = { onEvent(LineDetailEvent.ToggleTrackFollowedBus) },
-                                        followUpRouteName = state.selectedFollowUpRouteName,
-                                        hasFollowUpRoutes = state.followUpRoutes.isNotEmpty(),
-                                        onOpenFollowUpPicker = { onEvent(LineDetailEvent.OpenFollowUpPicker) }
                                     )
                                 }
                             } else {
@@ -567,7 +637,7 @@ fun LineDetailScreen(
                                     topBlock()
                                     if (isHorizontalRail) {
                                         DashTile(padding = 0) {
-                                            TimelineLabel(true)
+                                            TimelineLabel(lineDashboardModel.timelineLabel)
                                             HorizontalRouteRail(
                                                 static.stops, live?.buses.orEmpty(), state.selectedStop, state.followedBusId,
                                                 stripScrollState, onSelectStop,
@@ -581,7 +651,7 @@ fun LineDetailScreen(
                                                 .padding(bottom = innerPadding.calculateBottomPadding() + 12.dp),
                                             padding = 0,
                                         ) {
-                                            TimelineLabel(false)
+                                            TimelineLabel(lineDashboardModel.timelineLabel)
                                             LazyColumn(
                                                 state = listState,
                                                 contentPadding = PaddingValues(bottom = 12.dp),
@@ -597,7 +667,7 @@ fun LineDetailScreen(
                                 }
                             }
                         }
-                    }, classic = {
+                    } else {
                         if (isHorizontalRail) {
                             // 横排只有一条横线，没有竖排站点列表；用自定义 Layout 在单次测量流程中将横条居中于剩余高度，
                             // 消除原先 onGloballyPositioned 回写 topBlockHeightPx 导致的首帧高度跳动与二次布局。
@@ -661,7 +731,7 @@ fun LineDetailScreen(
                                 }
                             }
                         }
-                    })
+                    }
                 }
             }
         }
@@ -813,87 +883,25 @@ private fun FollowUpPickerRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** 「运营 05:30–23:30 · 票价 2元 · 共 24 站 · 时刻表 ›」。方向已统一归属顶栏，此处只读静态 [LineMetaModel]，轮询时不重组 */
 @Composable
-private fun LineTopBar(
-    title: String,
-    isFavorite: Boolean,
-    actionsEnabled: Boolean,
-    sharedLineKey: TrackrSharedKey.LineBadge? = null,
-    onBack: () -> Unit,
-    onReminder: () -> Unit,
-    onToggleFavorite: () -> Unit
+private fun LineMetaHeader(
+    meta: LineMetaModel,
 ) {
-    TopAppBar(
-        title = {
-            Text(
-                text = title,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.trackrSharedBounds(key = sharedLineKey).trackrLayoutTrace("shared_line_title")
-            )
-        },
-        navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(imageVector = vectorResource(Res.drawable.ic_back), contentDescription = stringResource(Res.string.action_back))
-            }
-        },
-        actions = {
-            IconButton(onClick = onReminder, enabled = actionsEnabled) {
-                TrackrTheme.icons.Timer(
-                    contentDescription = stringResource(LineRes.string.line_detail_reminder),
-                )
-            }
-            IconButton(onClick = onToggleFavorite, enabled = actionsEnabled) {
-                FavoriteStarIcon(
-                    isFavorite = isFavorite,
-                    contentDescription = if (isFavorite) stringResource(Res.string.action_unfavorite) else stringResource(Res.string.action_favorite),
-                )
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
-    )
-}
-
-/** 「始发 → 终点」+「运营 05:30–23:30 · 票价 2元 · 共 24 站 · 时刻表 ›」。只读静态部分，轮询时不重组 */
-@Composable
-private fun DirectionHeader(
-    static: LineStatic,
-    onOpenTimetable: () -> Unit
-) {
-    val line = static.line
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // 换向已经挪到底栏，方向行整行留给站名；站名太长时在行里滚，不打省略号
         Text(
-            text = "${line.startStop} → ${line.endStop}",
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.overflowMarquee()
+            text = meta.classicMetaText,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f, fill = false)
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val meta = listOfNotNull(
-                stringResource(LineRes.string.line_detail_hours, line.firstTime.ifEmpty { "—" }, line.lastTime.ifEmpty { "—" }),
-                line.price.takeIf { it.isNotEmpty() }?.let { stringResource(LineRes.string.line_detail_fare, it) },
-                stringResource(LineRes.string.line_detail_stop_count, static.stops.size)
-            ).joinToString(" · ")
-            Text(
-                text = meta,
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            TextButton(onClick = onOpenTimetable) {
-                Text(text = stringResource(LineRes.string.line_detail_timetable), fontSize = 13.sp)
-            }
+        TextButton(onClick = meta.onOpenTimetable) {
+            Text(text = meta.classicTimetableLabel, fontSize = 13.sp)
         }
     }
 }
@@ -953,43 +961,25 @@ private fun ErrorBanner(text: String, onRetry: () -> Unit) {
 
 /**
  * 主卡：到站 / 全部车辆 / 单车跟随 三种内容切换；固定在页面顶部。
+ * 只接收预计算的纯展示模型与过渡辅助对象，不持有原始 `UiState` 或 `onEvent`。
  *
  * @param scrollable 内容超过限高时卡内自己滚（竖排：主卡限高、页面不滚）；
  *   横排整页一起滚，传 false，不然卡内滚和外层滚抢手势
  */
 @Composable
 private fun HeroCard(
-    state: LineDetailUiState,
-    static: LineStatic,
-    onEvent: (LineDetailEvent) -> Unit,
-    onPickStop: () -> Unit,
+    panelKey: LinePanelKey,
+    lineId: String,
+    stationArrivalModel: StationArrivalModel,
+    busListModel: BusListPanelModel,
+    followModelFor: @Composable (LinePanelKey) -> BusFollowPanelModel,
+    busSharedOrigin: BusSharedOriginState,
+    followedBusTransition: FollowedBusTransitionState,
     modifier: Modifier = Modifier,
     scrollable: Boolean = true,
-    collapsed: Boolean = false,
-    onToggleCollapsed: (() -> Unit)? = null
 ) {
     val innerScrollState = rememberScrollState()
     val cardCornerRadius = TrackrTheme.specs.surface.cardCornerRadius
-    val detail = rememberLineDetail(static, state.live)
-    val busSharedOrigin = rememberBusSharedOriginState()
-    val launchBusShared = rememberOnDemandSharedLauncher()
-    val latestState by rememberUpdatedState(state)
-    val latestStatic by rememberUpdatedState(static)
-    LaunchedEffect(static.line.lineId) {
-        launchBusShared.cancelPending()
-        busSharedOrigin.clear()
-    }
-    val activeFollowedBus = detail.buses.find { it.busId == state.followedBusId }
-    val followedBusTransition = rememberFollowedBusTransitionState(
-        activeMode = state.panelMode,
-        activeFollowedBusId = state.followedBusId,
-        activeFollowedBus = activeFollowedBus,
-    )
-    val panelKey = LinePanelKey(
-        mode = state.panelMode,
-        collapsed = collapsed,
-        followedBusId = if (state.panelMode == PanelMode.BUS_FOLLOW) state.followedBusId else null,
-    )
     TrackrSurfaceCard(
         containerColor = MaterialTheme.busColors.stationCardContainer,
         contentPadding = PaddingValues(0.dp),
@@ -1009,66 +999,25 @@ private fun HeroCard(
         ) { renderedKey ->
             val innerScrollModifier = if (scrollable) Modifier.verticalScroll(innerScrollState) else Modifier
             followedBusTransition.ReleaseExitSnapshotOnDispose(renderedKey) { disposedBusId ->
-                busSharedOrigin.release(TrackrSharedKey.BusItem(static.line.lineId, disposedBusId))
+                busSharedOrigin.release(TrackrSharedKey.BusItem(lineId, disposedBusId))
             }
             when (renderedKey.mode) {
                 PanelMode.STATION_CARD -> StationArrivalContent(
-                    static = static,
-                    live = state.live,
-                    selectedStop = state.selectedStop,
-                    isTrackingActive = state.isTrackingThisStop,
-                    onPickStop = onPickStop,
-                    onOpenBusList = { onEvent(LineDetailEvent.OpenBusList) },
-                    modifier = innerScrollModifier,
+                    model = stationArrivalModel,
                     collapsed = renderedKey.collapsed,
-                    onToggleCollapsed = onToggleCollapsed
+                    modifier = innerScrollModifier,
                 )
 
                 PanelMode.BUS_LIST -> BusListContent(
-                    lineDetail = detail,
-                    selectedStop = state.selectedStop,
-                    onBack = {
-                        launchBusShared.cancelPending()
-                        onEvent(LineDetailEvent.BackFromPanel)
-                    },
-                    onSelectBus = { bus ->
-                        val lineId = static.line.lineId
-                        val currentBuses = latestState.live?.buses.orEmpty()
-                        val isUniqueBusId = bus.busId.isNotBlank() &&
-                            currentBuses.count { it.busId == bus.busId } == 1
-                        val key = if (isUniqueBusId) {
-                            TrackrSharedKey.BusItem(lineId, bus.busId)
-                        } else null
-                        launchBusShared(
-                            key != null,
-                            { busSharedOrigin.activate(key) },
-                            {
-                                latestState.panelMode == PanelMode.BUS_LIST &&
-                                    latestStatic.line.lineId == lineId &&
-                                    latestState.live?.buses?.any { it.busId == bus.busId } == true
-                            },
-                            { busSharedOrigin.release(key) },
-                            { onEvent(LineDetailEvent.FollowBus(bus)) },
-                        )
-                    },
+                    model = busListModel,
                     useLazyList = scrollable,
                     busSharedOrigin = busSharedOrigin,
                 )
 
-                PanelMode.BUS_FOLLOW -> {
-                    val followedBus = followedBusTransition.busFor(renderedKey)
-                    BusFollowContent(
-                        lineDetail = detail,
-                        followedBus = followedBus,
-                        onBack = { onEvent(LineDetailEvent.BackFromPanel) },
-                        modifier = innerScrollModifier,
-                        trackAction = followTrackAction(state, followedBus),
-                        onToggleTrackBus = { onEvent(LineDetailEvent.ToggleTrackFollowedBus) },
-                        followUpRouteName = state.selectedFollowUpRouteName,
-                        hasFollowUpRoutes = state.followUpRoutes.isNotEmpty(),
-                        onOpenFollowUpPicker = { onEvent(LineDetailEvent.OpenFollowUpPicker) }
-                    )
-                }
+                PanelMode.BUS_FOLLOW -> BusFollowContent(
+                    model = followModelFor(renderedKey),
+                    modifier = innerScrollModifier,
+                )
             }
         }
     }
@@ -1116,124 +1065,60 @@ private fun LineBottomBar(
     onSwitchDirection: () -> Unit,
     onOpenTransitCode: () -> Unit
 ) {
-    TrackrTheme.kit.actionBar.Render(bento = {
-        DashFooter {
-            DashButton(if (isTracking) "结束追踪" else "追踪",
-                Modifier.weight(1f), enabled = isTracking || canTrack, onClick = onToggleTracking)
-            if (canSwitchDirection) {
-                if (isSwitchingDirection) CircularProgressIndicator(Modifier.size(36.dp))
-                else DashIcon(Res.drawable.ic_swap, "换向", size = 56, onClick = onSwitchDirection)
-            }
-            if (showTransitCode) {
-                Surface(onClick = onOpenTransitCode, shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
-                    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                        TrackrTheme.icons.Qr("乘车码", size = 22.dp)
-                    }
-                }
-            }
+    val primaryButton = if (isTracking) {
+        TrackrActionButton(
+            label = stringResource(Res.string.action_end_tracking),
+            variant = TrackrActionVariant.DestructiveOutlined,
+            enabled = true,
+            fillWidth = true,
+            onClick = onToggleTracking,
+        )
+    } else {
+        TrackrActionButton(
+            label = stringResource(LineRes.string.line_detail_track_this),
+            bentoLabel = stringResource(LineRes.string.line_detail_track_short),
+            leadingIcon = Res.drawable.ic_play,
+            variant = TrackrActionVariant.Primary,
+            enabled = canTrack,
+            fillWidth = true,
+            onClick = onToggleTracking,
+        )
+    }
+    val switchLabel = stringResource(LineRes.string.line_detail_reverse)
+    val switchingLabel = stringResource(LineRes.string.line_detail_switching)
+    val transitCodeLabel = stringResource(Res.string.transit_code)
+    val trailingIcons = buildList {
+        if (canSwitchDirection) {
+            add(
+                TrackrActionIcon(
+                    contentDescription = switchLabel,
+                    icon = Res.drawable.ic_swap,
+                    enabled = !isSwitchingDirection,
+                    loading = isSwitchingDirection,
+                    stateDescription = if (isSwitchingDirection) switchingLabel else null,
+                    onClick = onSwitchDirection,
+                )
+            )
         }
-    }, classic = {
-        val switchDirectionLabel = stringResource(LineRes.string.line_detail_reverse)
-        val switchingDirectionLabel = stringResource(LineRes.string.line_detail_switching)
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 6.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                // 三钮并排时缝隙收窄，320dp 小屏也放得下「追踪这班车」
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (isTracking) {
-                    OutlinedButton(
-                        onClick = onToggleTracking,
-                        shape = MaterialTheme.shapes.medium,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.action_end_tracking),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = onToggleTracking,
-                        enabled = canTrack,
-                        shape = MaterialTheme.shapes.medium,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                    ) {
-                        Icon(
-                            imageVector = vectorResource(Res.drawable.ic_play),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(LineRes.string.line_detail_track_this),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-                if (canSwitchDirection) {
-                    FilledTonalIconButton(
-                        onClick = onSwitchDirection,
-                        enabled = !isSwitchingDirection,
-                        shape = CircleShape,
-                        // 语义挂在按钮上：转圈时图标没了，读屏也还能读出「换向 · 换向中」
-                        modifier = Modifier
-                            .size(52.dp)
-                            .semantics {
-                                contentDescription = switchDirectionLabel
-                                if (isSwitchingDirection) stateDescription = switchingDirectionLabel
-                            }
-                    ) {
-                        if (isSwitchingDirection) {
-                            // 换向要重新拉反向线路：转圈 + 禁用，挡住连点（否则会连改两次线路）
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clearAndSetSemantics { }
-                            )
-                        } else {
-                            Icon(
-                                imageVector = vectorResource(Res.drawable.ic_swap),
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-                }
-                if (showTransitCode) {
-                    FilledTonalIconButton(
-                        onClick = onOpenTransitCode,
-                        shape = CircleShape,
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        TrackrTheme.icons.Qr(
-                            contentDescription = stringResource(Res.string.transit_code),
-                            size = 24.dp,
-                        )
-                    }
-                }
-            }
+        if (showTransitCode) {
+            add(
+                TrackrActionIcon(
+                    contentDescription = transitCodeLabel,
+                    iconContent = { size -> TrackrTheme.icons.Qr(contentDescription = null, size = size) },
+                    onClick = onOpenTransitCode,
+                )
+            )
         }
-    })
+    }
+    TrackrActionBar(
+        buttons = listOf(primaryButton),
+        trailingIcons = trailingIcons,
+        classicElevated = true,
+        classicUseNavigationBarsOnly = true,
+        classicButtonHeight = 52.dp,
+        classicButtonBold = true,
+        // 三钮并排时缝隙收窄，320dp 小屏也放得下「追踪这班车」
+        classicHorizontalSpacing = 8.dp,
+        classicContentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+    )
 }

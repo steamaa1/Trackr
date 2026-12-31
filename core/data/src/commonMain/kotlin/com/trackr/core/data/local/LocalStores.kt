@@ -6,13 +6,16 @@ import com.trackr.core.model.FavoriteStation
 import com.trackr.core.model.FavoriteStationLine
 import com.trackr.core.model.ScheduledReminder
 import com.trackr.core.model.TransitGroup
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /*
  * 仓库下面的「存储层」。
@@ -65,7 +68,45 @@ data class TransitLocalSnapshot(
     val searchHistory: List<String> = emptyList()
 )
 
-/** TransitRepository 的存储：设置（旧 `trackr_prefs` / 新 `trackr_settings`）、搜索历史 */
+/** 偏好设置批量持久写入快照（对应 [com.trackr.core.model.TrackrPreferencesBackup]）。为 null 的字段不改动 */
+data class TransitPreferencesBatch(
+    val transitCodeProvider: String? = null,
+    val showTransitCodeButton: Boolean? = null,
+    val autoStopAfterBoarding: Boolean? = null,
+    val voiceAlerts: Boolean? = null,
+    val sortLinesByArrival: Boolean? = null,
+    val favoritesCurrentCityOnly: Boolean? = null,
+    val nearbyStopsCount: Int? = null,
+    val liveNotificationEnabled: Boolean? = null,
+    val showOnLockScreen: Boolean? = null,
+    val alertThresholdStops: Int? = null,
+    val uiMode: String? = null,
+    val railMode: String? = null,
+    val themeMode: String? = null,
+    val themeColorsJson: String? = null,
+    val customColorThemesJson: String? = null,
+    val uxProfileJson: String? = null,
+) {
+    val isEmpty: Boolean
+        get() = transitCodeProvider == null &&
+            showTransitCodeButton == null &&
+            autoStopAfterBoarding == null &&
+            voiceAlerts == null &&
+            sortLinesByArrival == null &&
+            favoritesCurrentCityOnly == null &&
+            nearbyStopsCount == null &&
+            liveNotificationEnabled == null &&
+            showOnLockScreen == null &&
+            alertThresholdStops == null &&
+            uiMode == null &&
+            railMode == null &&
+            themeMode == null &&
+            themeColorsJson == null &&
+            customColorThemesJson == null &&
+            uxProfileJson == null
+}
+
+/** [DefaultSettingsRepository] / [DefaultSearchHistoryRepository] 的存储：设置（旧 `trackr_prefs` / 新 `trackr_settings`）、搜索历史 */
 interface TransitLocalStore {
     suspend fun load(): TransitLocalSnapshot
     suspend fun saveSelectedCityJson(json: String)
@@ -89,6 +130,27 @@ interface TransitLocalStore {
     suspend fun saveCustomColorThemes(json: String) {}
     suspend fun saveUxProfile(json: String) {}
     suspend fun saveFontScalePromptDismissed(dismissed: Boolean)
+
+    /** 批量写入偏好设置；异常向上抛出。默认逐项调用对应 save* 方法，存储实现可覆写为单次原子提交 */
+    suspend fun savePreferencesBatch(batch: TransitPreferencesBatch) {
+        batch.transitCodeProvider?.let { saveTransitCodeProvider(it) }
+        batch.showTransitCodeButton?.let { saveShowTransitCodeButton(it) }
+        batch.autoStopAfterBoarding?.let { saveAutoStopAfterBoarding(it) }
+        batch.voiceAlerts?.let { saveVoiceAlerts(it) }
+        batch.sortLinesByArrival?.let { saveSortLinesByArrival(it) }
+        batch.favoritesCurrentCityOnly?.let { saveFavoritesCurrentCityOnly(it) }
+        batch.nearbyStopsCount?.let { saveNearbyStopsCount(it) }
+        batch.liveNotificationEnabled?.let { saveLiveNotificationEnabled(it) }
+        batch.showOnLockScreen?.let { saveShowOnLockScreen(it) }
+        batch.alertThresholdStops?.let { saveAlertThresholdStops(it) }
+        batch.uiMode?.let { saveUiMode(it) }
+        batch.railMode?.let { saveRailMode(it) }
+        batch.themeMode?.let { saveThemeMode(it) }
+        batch.themeColorsJson?.let { saveThemeColors(it) }
+        batch.customColorThemesJson?.let { saveCustomColorThemes(it) }
+        batch.uxProfileJson?.let { saveUxProfile(it) }
+    }
+
     suspend fun saveSearchHistory(list: List<String>)
     suspend fun clearSearchHistory()
 
@@ -173,15 +235,48 @@ interface AmapKeyStore {
 }
 
 /**
- * 按调用顺序串行执行写入，不阻塞调用方（给非挂起的 setter 用，效果同 SharedPreferences.apply()）。
- * Mutex 是先到先得的，[CoroutineStart.UNDISPATCHED] 保证在调用线程上就去排队，所以执行顺序 = 调用顺序。
+ * 按严格 FIFO 顺序串行执行写入，不阻塞非挂起调用方（效果同 SharedPreferences.apply()）。
+ * 每次入队（[enqueue] / [enqueueWithTicket] / [run] / [runWithTicket]）在同一把锁下原子分配单调递增序号并占位，
+ * 保证序号小的写入一定先于序号大的写入落盘。
  */
 class SerialWriter(private val scope: CoroutineScope) {
-    private val mutex = Mutex()
+    private val lock = SynchronizedObject()
+    private var nextTicket = 0L
+    private var active = false
+    private val waiters = ArrayDeque<CompletableDeferred<Unit>>()
 
-    fun enqueue(block: suspend () -> Unit): Job =
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            mutex.withLock {
+    private class Turn(
+        val ticket: Long,
+        val gate: CompletableDeferred<Unit>?,
+    )
+
+    fun enqueue(block: suspend () -> Unit): Job = enqueueWithTicket { block() }
+
+    /**
+     * 按严格 FIFO 顺序排队执行写入，不阻塞调用方。
+     * 在释放队列锁后、启动写入协程前回调 [onQueued] 并传入本次写入的单调递增序号；
+     * 序号小的磁盘写入一定先于序号大的磁盘写入执行。
+     */
+    fun enqueueWithTicket(
+        onQueued: (Long) -> Unit = {},
+        block: suspend () -> Unit,
+    ): Job {
+        val turn = reserveTurn()
+        try {
+            onQueued(turn.ticket)
+        } catch (e: Throwable) {
+            cancelUnenteredTurn(turn)
+            throw e
+        }
+        var entered = false
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            entered = true
+            var acquired = (turn.gate == null)
+            try {
+                if (!acquired) {
+                    awaitTurn(turn)
+                    acquired = true
+                }
                 // 一次写失败不影响后面的写入，也不让应用崩（旧版 apply() 失败同样是静默的）
                 try {
                     block()
@@ -190,20 +285,109 @@ class SerialWriter(private val scope: CoroutineScope) {
                 } catch (e: Exception) {
                     onError(e)
                 }
+            } finally {
+                if (acquired) {
+                    releaseTurn()
+                }
             }
         }
+        if (!entered) {
+            cancelUnenteredTurn(turn)
+        }
+        return job
+    }
+
+    /** 与 [enqueue] 共享同一条 FIFO 队列按序执行；失败时回调 [onError] 并把异常原样抛给调用方 */
+    suspend fun <T> run(block: suspend () -> T): T = runWithTicket { block() }
+
+    /**
+     * 与 [enqueue] 共享同一条 FIFO 队列按严格顺序执行，并将本次写入分配到的单调递增序号传给 [block]。
+     * 失败时回调 [onError] 并把异常原样抛给调用方。
+     */
+    suspend fun <T> runWithTicket(block: suspend (ticket: Long) -> T): T {
+        currentCoroutineContext().ensureActive()
+        val turn = reserveTurn()
+        var acquired = (turn.gate == null)
+        try {
+            if (!acquired) {
+                awaitTurn(turn)
+                acquired = true
+            }
+            return try {
+                block(turn.ticket)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError(e)
+                throw e
+            }
+        } finally {
+            if (acquired) {
+                releaseTurn()
+            }
+        }
+    }
 
     /** 写入失败时的回调（默认什么都不做；Android 上接日志） */
     var onError: (Exception) -> Unit = {}
 
     /** 等之前排进来的写入都做完 */
     suspend fun flush() {
-        mutex.withLock { }
+        run { }
+    }
+
+    private fun reserveTurn(): Turn = synchronized(lock) {
+        val ticket = ++nextTicket
+        if (!active) {
+            active = true
+            Turn(ticket, gate = null)
+        } else {
+            val gate = CompletableDeferred<Unit>()
+            waiters.addLast(gate)
+            Turn(ticket, gate = gate)
+        }
+    }
+
+    private suspend fun awaitTurn(turn: Turn) {
+        val gate = turn.gate ?: return
+        try {
+            gate.await()
+        } catch (e: CancellationException) {
+            val handedOff = synchronized(lock) { !waiters.remove(gate) }
+            if (handedOff) {
+                releaseTurn()
+            }
+            throw e
+        }
+    }
+
+    private fun cancelUnenteredTurn(turn: Turn) {
+        val gate = turn.gate
+        if (gate == null) {
+            releaseTurn()
+        } else {
+            val handedOff = synchronized(lock) { !waiters.remove(gate) }
+            if (handedOff) {
+                releaseTurn()
+            }
+        }
+    }
+
+    private fun releaseTurn() {
+        val next = synchronized(lock) {
+            if (waiters.isEmpty()) {
+                active = false
+                null
+            } else {
+                waiters.removeFirst()
+            }
+        }
+        next?.complete(Unit)
     }
 }
 
 /**
- * 收藏页一次性数据修复（`FavoritesGroupDataFix`）记的版本号，存在设置里（旧 `trackr_prefs` / 新 `trackr_settings`）。
+ * 收藏分组一次性数据修复（`FavoritesGroupDataFix`）记的版本号，存在设置里（旧 `trackr_prefs` / 新 `trackr_settings`）。
  */
 interface LocalMigrationFlags {
     suspend fun favoritesGroupMigrationVersion(): Int

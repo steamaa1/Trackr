@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.androidx.baselineprofile) apply false
     alias(libs.plugins.kotlin.plugin.compose) apply false
     alias(libs.plugins.kotlin.plugin.serialization) apply false
-    // 约定插件 trackr.kmp.* 要用；这里只放进构建类路径（:core:designsystem 起应用）
+    // 约定插件 trackr.kmp.* 要用；这里只放进构建类路径
     alias(libs.plugins.kotlin.multiplatform) apply false
     alias(libs.plugins.android.kotlin.multiplatform.library) apply false
     alias(libs.plugins.compose.multiplatform) apply false
@@ -15,11 +15,9 @@ plugins {
 }
 
 
-// 使用 Gradle wrapper 自带的 Kotlin PSI，无需在运行时引入编译器依赖。
-val kotlinCompilerLib = requireNotNull(gradle.gradleHomeDir).resolve("lib/*")
-val checkThemeBoundary = tasks.register<Exec>("checkThemeBoundary") {
+val checkThemeBoundary = tasks.register("checkThemeBoundary") {
     group = "verification"
-    commandLine("java", "-cp", kotlinCompilerLib, "tests/theme-contracts/ThemeBoundary.java")
+    dependsOn(gradle.includedBuild("build-logic").task(":convention:checkThemeBoundary"))
 }
 
 val checkThemeContracts = tasks.register<Exec>("checkThemeContracts") {
@@ -27,8 +25,21 @@ val checkThemeContracts = tasks.register<Exec>("checkThemeContracts") {
     dependsOn(checkThemeBoundary)
     commandLine("python3", "tests/theme-contracts/check.py")
 }
+val checkSuspendRunCatching = tasks.register<Exec>("checkSuspendRunCatching") {
+    group = "verification"
+    commandLine("python3", "tests/code-checks/check_suspend_runcatching.py")
+}
+val recordScreenshots = providers.gradleProperty("recordScreenshots").map { it.toBoolean() }.orElse(false)
 subprojects {
+    tasks.withType<Test>().configureEach {
+        if (recordScreenshots.get()) {
+            systemProperty("trackr.recordScreenshots", "true")
+        } else {
+            filter.excludeTestsMatching("com.trackr.ui.ScreenshotGeneratorTest")
+        }
+    }
+
     tasks.matching { it.name == "testAndroidHostTest" }.configureEach {
-        dependsOn(checkThemeContracts)
+        dependsOn(checkThemeContracts, checkSuspendRunCatching)
     }
 }

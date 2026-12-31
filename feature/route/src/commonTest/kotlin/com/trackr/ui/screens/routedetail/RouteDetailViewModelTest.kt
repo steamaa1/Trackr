@@ -29,10 +29,12 @@ import com.trackr.core.testing.InMemoryRouteGroupRepository
 import com.trackr.core.testing.MainDispatcherHolder
 import com.trackr.data.repository.FakeScheduledReminderRepository
 import com.trackr.ui.screens.routeplan.RoutePlanViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -150,7 +152,6 @@ class RouteDetailViewModelTest {
                 )
             )
         )
-        // 原来是 viewModel.saveGroup(group)，现在由 RouteGroupSaver 存（同一份逻辑）
         groupSaver.saveGroup(group)
         testScheduler.runCurrent()
 
@@ -241,6 +242,27 @@ class RouteDetailViewModelTest {
     }
 
     @Test
+    fun startGroupTracking_rejected_reportsFailureAndAllowsRetry() = runTest(main.dispatcher) {
+        val line = CandidateLine(cityId = "033", lineId = "320", lineName = "320路", fromStopOrder = 2, toStopOrder = 6)
+        val group = TransitGroup(
+            id = "retry", name = "测试",
+            legs = listOf(TransitLeg(0, "甲站", toStopName = "乙站", candidateLines = listOf(line)))
+        )
+        groupRepository.addGroup(group)
+        val vm = createViewModel()
+        trackingController.startResult = false
+        vm.startGroupTracking(group).join()
+        assertEquals("没能开始追踪，请再试一次", vm.trackingMessage.value)
+        assertNull(vm.activeSessionForGroup(group))
+        vm.clearTrackingMessage()
+        trackingController.startResult = true
+        vm.startGroupTracking(group).join()
+        assertNotNull(vm.activeSessionForGroup(group))
+        assertNull(vm.trackingMessage.value)
+        assertEquals(2, trackingController.started.size)
+    }
+
+    @Test
     fun startGroupTracking_usesCandidateLineSelectedOnCard() = runTest(main.dispatcher) {
         // 不是合成线（lineId 不以 line_ 开头、站序正常），开始追踪时不用对齐
         val near = CandidateLine(cityId = "033", lineId = "b320", lineName = "320路", fromStopOrder = 5, toStopOrder = 9)
@@ -279,7 +301,7 @@ class RouteDetailViewModelTest {
     @Test
     fun startGroupTracking_temporaryScheme_isNotSaved_andShowsAsTemporaryUntilFavorited() = runTest(main.dispatcher) {
         val viewModel = createViewModel()
-        // 原来同一个 FavoritesGroupViewModel 上的「收藏」，现在是规划页的（共用一个仓库）
+        // 规划页与路线详情页共用同一个仓库
         val planViewModel = createPlanViewModel()
         testScheduler.runCurrent()
 
@@ -301,7 +323,7 @@ class RouteDetailViewModelTest {
         viewModel.startGroupTracking(plannedGroup)
         testScheduler.runCurrent()
 
-        // 只做临时追踪：仓库里没有这条路线，收藏页显示为"临时追踪"
+        // 只做临时追踪：仓库里没有这条路线，temporaryTrackingGroup 暴露该临时路线
         assertTrue(viewModel.groups.value.none { it.id == "planned_temp" })
         assertEquals("planned_temp", viewModel.activeGroupSession.value?.groupId)
         assertEquals("planned_temp", viewModel.temporaryTrackingGroup.value?.id)
@@ -648,5 +670,264 @@ class RouteDetailViewModelTest {
         assertFalse(picker.isLoading)
         assertEquals(listOf("L15"), picker.suggestions.map { it.candidate.lineId })
         assertEquals(0, picker.suggestions[0].candidate.toStopOrder)
+    }
+
+    @Test
+    fun repositoryWrites_whenThrowing_doNotCrashAndEmitTrackingMessage() = runTest(main.dispatcher) {
+        val group = TransitGroup(
+            id = "tg_fail",
+            name = "上班路线",
+            legs = listOf(
+                TransitLeg(
+                    legIndex = 0,
+                    fromStopName = "甲站",
+                    toStopName = "乙站",
+                    candidateLines = listOf(
+                        CandidateLine(
+                            cityId = "033",
+                            cityName = "杭州",
+                            lineId = "L1",
+                            lineName = "1路",
+                            fromStopOrder = 1,
+                            toStopOrder = 4
+                        )
+                    )
+                )
+            )
+        )
+        groupRepository.addGroup(group)
+        testScheduler.runCurrent()
+
+        val failingRepo = object : com.trackr.data.repository.IRouteGroupRepository by groupRepository {
+            override suspend fun updateGroup(group: TransitGroup) = error("write failed")
+            override suspend fun addCandidateLineToLeg(groupId: String, legIndex: Int, candidateLine: CandidateLine) = error("write failed")
+            override suspend fun saveOrConvertTemporaryGroup(
+                groupId: String,
+                newName: String?,
+                newCategory: com.trackr.core.model.GroupCategory?,
+                customGroupId: String?
+            ) = error("write failed")
+            override suspend fun deleteGroup(groupId: String) = error("write failed")
+            override suspend fun addGroup(group: TransitGroup) = error("write failed")
+        }
+
+        val viewModel = RouteDetailViewModel(
+            groupRepository = failingRepo,
+            settings = settings,
+            realtime = realtime,
+            alignment = alignment,
+            trackingRepository = trackingRepository,
+            trackingController = trackingController,
+            reminderRepository = reminderRepository,
+            ioDispatcher = main.dispatcher,
+            enableAutoRefresh = false
+        )
+        val extraCandidate = CandidateLine(cityId = "033", lineId = "L2", lineName = "2路", fromStopOrder = 1, toStopOrder = 3)
+
+        viewModel.renameGroup(group.id, "新名字")
+        testScheduler.advanceUntilIdle()
+        assertEquals("保存失败，请重试", viewModel.trackingMessage.value)
+        viewModel.clearTrackingMessage()
+
+        viewModel.moveGroupToFavoriteGroup(group.id, "commute")
+        testScheduler.advanceUntilIdle()
+        assertEquals("分组修改失败，请重试", viewModel.trackingMessage.value)
+        viewModel.clearTrackingMessage()
+
+        viewModel.updateLegAlightStop(group.id, 0, BusStop(stopId = "s5", name = "丙站", order = 5))
+        testScheduler.advanceUntilIdle()
+        assertEquals("下车站保存失败，请重试", viewModel.trackingMessage.value)
+        viewModel.clearTrackingMessage()
+
+        viewModel.addCandidateLineToLeg(group.id, 0, extraCandidate)
+        testScheduler.advanceUntilIdle()
+        assertEquals("添加候选线路失败，请重试", viewModel.trackingMessage.value)
+        viewModel.clearTrackingMessage()
+
+        viewModel.addCandidateLinesToLeg(group.id, 0, listOf(extraCandidate))
+        testScheduler.advanceUntilIdle()
+        assertEquals("添加候选线路失败，请重试", viewModel.trackingMessage.value)
+        viewModel.clearTrackingMessage()
+
+        viewModel.saveTemporaryGroup(group.id, "临时", null)
+        testScheduler.advanceUntilIdle()
+        assertEquals("保存收藏失败，请重试", viewModel.trackingMessage.value)
+        viewModel.clearTrackingMessage()
+
+        viewModel.deleteGroup(group.id)
+        testScheduler.advanceUntilIdle()
+        assertEquals("删除失败，请重试", viewModel.trackingMessage.value)
+        viewModel.clearTrackingMessage()
+
+        viewModel.createReverseGroup(group)
+        testScheduler.advanceUntilIdle()
+        assertEquals("生成返程失败，请重试", viewModel.trackingMessage.value)
+    }
+
+    @Test
+    fun deleteGroup_onSuccess_removesGroupAndEmitsDeletedEvent() = runTest(main.dispatcher) {
+        val group = TransitGroup(
+            id = "tg_delete_ok",
+            name = "家 → 公司",
+            legs = listOf(
+                TransitLeg(
+                    legIndex = 0,
+                    fromStopName = "甲站",
+                    toStopName = "乙站",
+                    candidateLines = listOf(
+                        CandidateLine(cityId = "033", lineId = "L1", lineName = "1路", fromStopOrder = 1, toStopOrder = 4)
+                    )
+                )
+            )
+        )
+        groupRepository.addGroup(group)
+        testScheduler.runCurrent()
+
+        val viewModel = createViewModel()
+        val deletedIds = mutableListOf<String>()
+        backgroundScope.launch {
+            viewModel.deletedGroupEvents.collect { deletedIds += it }
+        }
+        testScheduler.runCurrent()
+
+        viewModel.deleteGroup(group.id)
+        testScheduler.advanceUntilIdle()
+
+        assertNull(groupRepository.getGroupById(group.id))
+        assertEquals(listOf(group.id), deletedIds)
+        assertNull(viewModel.trackingMessage.value)
+        assertTrue(viewModel.deletingGroupIds.value.isEmpty())
+    }
+
+    @Test
+    fun deleteGroup_onFailure_doesNotEmitDeletedEventAndSetsErrorMessage() = runTest(main.dispatcher) {
+        val group = TransitGroup(
+            id = "tg_delete_fail",
+            name = "家 → 公司",
+            legs = listOf(
+                TransitLeg(
+                    legIndex = 0,
+                    fromStopName = "甲站",
+                    toStopName = "乙站",
+                    candidateLines = listOf(
+                        CandidateLine(cityId = "033", lineId = "L1", lineName = "1路", fromStopOrder = 1, toStopOrder = 4)
+                    )
+                )
+            )
+        )
+        groupRepository.addGroup(group)
+        testScheduler.runCurrent()
+
+        val failingRepo = object : com.trackr.data.repository.IRouteGroupRepository by groupRepository {
+            override suspend fun deleteGroup(groupId: String) = error("delete failed")
+        }
+        val viewModel = RouteDetailViewModel(
+            groupRepository = failingRepo,
+            settings = settings,
+            realtime = realtime,
+            alignment = alignment,
+            trackingRepository = trackingRepository,
+            trackingController = trackingController,
+            reminderRepository = reminderRepository,
+            ioDispatcher = main.dispatcher,
+            enableAutoRefresh = false
+        )
+        val deletedIds = mutableListOf<String>()
+        backgroundScope.launch {
+            viewModel.deletedGroupEvents.collect { deletedIds += it }
+        }
+        testScheduler.runCurrent()
+
+        viewModel.deleteGroup(group.id)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(deletedIds.isEmpty())
+        assertEquals("删除失败，请重试", viewModel.trackingMessage.value)
+        assertNotNull(groupRepository.getGroupById(group.id))
+        assertTrue(viewModel.deletingGroupIds.value.isEmpty())
+    }
+
+    @Test
+    fun deleteGroup_whileInFlight_ignoresDuplicateCallsAndAllowsRetryAfterFailure() = runTest(main.dispatcher) {
+        val group = TransitGroup(
+            id = "tg_delete_inflight",
+            name = "家 → 公司",
+            legs = listOf(
+                TransitLeg(
+                    legIndex = 0,
+                    fromStopName = "甲站",
+                    toStopName = "乙站",
+                    candidateLines = listOf(
+                        CandidateLine(cityId = "033", lineId = "L1", lineName = "1路", fromStopOrder = 1, toStopOrder = 4)
+                    )
+                )
+            )
+        )
+        groupRepository.addGroup(group)
+        testScheduler.runCurrent()
+
+        var gate = CompletableDeferred<Unit>()
+        var shouldFail = true
+        var deleteCalls = 0
+        val controlledRepo = object : com.trackr.data.repository.IRouteGroupRepository by groupRepository {
+            override suspend fun deleteGroup(groupId: String) {
+                deleteCalls++
+                gate.await()
+                if (shouldFail) error("disk error")
+                groupRepository.deleteGroup(groupId)
+            }
+        }
+        val viewModel = RouteDetailViewModel(
+            groupRepository = controlledRepo,
+            settings = settings,
+            realtime = realtime,
+            alignment = alignment,
+            trackingRepository = trackingRepository,
+            trackingController = trackingController,
+            reminderRepository = reminderRepository,
+            ioDispatcher = main.dispatcher,
+            enableAutoRefresh = false
+        )
+        val deletedIds = mutableListOf<String>()
+        backgroundScope.launch {
+            viewModel.deletedGroupEvents.collect { deletedIds += it }
+        }
+        testScheduler.runCurrent()
+
+        // 连续触发多次删除：进行中只应发起一次仓库调用
+        viewModel.deleteGroup(group.id)
+        viewModel.deleteGroup(group.id)
+        testScheduler.runCurrent()
+        viewModel.deleteGroup(group.id)
+        testScheduler.runCurrent()
+
+        assertEquals(1, deleteCalls)
+        assertTrue(group.id in viewModel.deletingGroupIds.value)
+        assertTrue(deletedIds.isEmpty())
+
+        // 第一次删除失败：不发完成事件、提示错误、释放进行中锁以允许重试
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(deletedIds.isEmpty())
+        assertEquals("删除失败，请重试", viewModel.trackingMessage.value)
+        assertTrue(viewModel.deletingGroupIds.value.isEmpty())
+        assertNotNull(groupRepository.getGroupById(group.id))
+
+        // 重试成功：删除完成、发出事件并清掉旧错误提示
+        shouldFail = false
+        gate = CompletableDeferred()
+        viewModel.deleteGroup(group.id)
+        testScheduler.runCurrent()
+        assertEquals(2, deleteCalls)
+        assertTrue(group.id in viewModel.deletingGroupIds.value)
+
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf(group.id), deletedIds)
+        assertNull(viewModel.trackingMessage.value)
+        assertNull(groupRepository.getGroupById(group.id))
+        assertTrue(viewModel.deletingGroupIds.value.isEmpty())
     }
 }

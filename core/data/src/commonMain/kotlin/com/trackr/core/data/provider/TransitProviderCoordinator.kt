@@ -16,6 +16,9 @@ import com.trackr.core.model.isPureSubwayStation
 import com.trackr.core.network.provider.ITransitProvider
 import com.trackr.core.network.provider.model.LineDetailRequest
 import com.trackr.core.network.provider.model.StopDetailRequest
+import com.trackr.core.network.remote.common.suspendRunCatching
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -44,8 +47,11 @@ class TransitProviderCoordinator(
 ) {
     constructor(provider: ITransitProvider) : this(mapOf(provider.sourceType to provider))
 
-    private var cachedCities: List<TransitCity> = emptyList()
-    private var cachedCitiesKey: String? = null
+    private class CityCache(val key: String?, val generation: Long, val cities: List<TransitCity>)
+
+    private val cityCacheLock = SynchronizedObject()
+    private var cityCache: CityCache? = null
+    private var maxSeenGeneration: Long = Long.MIN_VALUE
 
     /** 某个数据源对应的 Provider（直接查表，不判断当前是否启用）；没接入返回 null */
     fun providerFor(source: DataSourceType): ITransitProvider? = providers[source]
@@ -102,26 +108,50 @@ class TransitProviderCoordinator(
     /**
      * 数据源支持的城市列表：内置模式合并车来了与掌上公交（旧版规则），自定义模式只读自建源；
      * 补全省份，并按 6 位国标区划码补全县级城市的上级地级市。
+     *
+     * [generation] 由调用方在数据源切换时递增；旧代次 / 旧 provider key 的慢请求不得覆盖新缓存。
      */
     suspend fun getSupportedCities(
         forceRefresh: Boolean = false,
+        generation: Long = 0L,
         mode: EngineMode = EngineMode.CUSTOM
     ): List<TransitCity> {
         val key = citiesCacheKey(mode)
-        if (!forceRefresh && cachedCities.isNotEmpty() && cachedCitiesKey == key) {
-            return cachedCities
+        val cached = synchronized(cityCacheLock) {
+            if (generation > maxSeenGeneration) {
+                maxSeenGeneration = generation
+            }
+            cityCache
+        }
+        if (!forceRefresh && cached != null && cached.key == key && cached.generation == generation && cached.cities.isNotEmpty()) {
+            return cached.cities
         }
         val raw = when (mode) {
             EngineMode.NONE -> emptyList()
-            EngineMode.CUSTOM -> runCatching {
+            EngineMode.CUSTOM -> suspendRunCatching {
                 providers[DataSourceType.CUSTOM]?.getSupportedCities().orEmpty()
             }.getOrDefault(emptyList())
             EngineMode.CHELAILE, EngineMode.MYGOLBS -> loadBuiltinCities()
         }
 
         val normalized = normalizeCities(raw)
-        cachedCities = normalized
-        cachedCitiesKey = key
+        synchronized(cityCacheLock) {
+            val current = cityCache
+            val currentKey = citiesCacheKey(mode)
+            val keyStillMatches = currentKey == key
+            val generationIsLatest = generation >= maxSeenGeneration &&
+                (current == null || generation >= current.generation)
+            val shouldWrite = keyStillMatches && generationIsLatest && (
+                current == null ||
+                    generation > current.generation ||
+                    current.key != key ||
+                    normalized.isNotEmpty() ||
+                    forceRefresh
+                )
+            if (shouldWrite) {
+                cityCache = CityCache(key, generation, normalized)
+            }
+        }
         return normalized
     }
 
@@ -131,10 +161,10 @@ class TransitProviderCoordinator(
         val mygolbsProvider = providers[DataSourceType.MYGOLBS]
         val (chelaileCities, mygolbsCities) = coroutineScope {
             val cl = async {
-                runCatching { chelaileProvider?.getSupportedCities().orEmpty() }.getOrDefault(emptyList())
+                suspendRunCatching { chelaileProvider?.getSupportedCities().orEmpty() }.getOrDefault(emptyList())
             }
             val mg = async {
-                runCatching { mygolbsProvider?.getSupportedCities().orEmpty() }.getOrDefault(emptyList())
+                suspendRunCatching { mygolbsProvider?.getSupportedCities().orEmpty() }.getOrDefault(emptyList())
             }
             cl.await() to mg.await()
         }
@@ -229,7 +259,7 @@ class TransitProviderCoordinator(
         mode: EngineMode = EngineMode.CUSTOM
     ): List<BusLineSummary> {
         val p = preferredProvider(mode) ?: return emptyList()
-        return runCatching { p.listAllLines(city) }.getOrNull().orEmpty()
+        return suspendRunCatching { p.listAllLines(city) }.getOrNull().orEmpty()
     }
 
     /**
@@ -244,7 +274,7 @@ class TransitProviderCoordinator(
         if (candidates.isEmpty()) return emptySet()
         return coroutineScope {
             candidates.map { city ->
-                async { city.cityName to runCatching { p.isCityReachable(city) }.getOrDefault(true) }
+                async { city.cityName to suspendRunCatching { p.isCityReachable(city) }.getOrDefault(true) }
             }.map { it.await() }
         }.filterNot { it.second }.map { it.first }.toSet()
     }
@@ -257,7 +287,7 @@ class TransitProviderCoordinator(
     ): String? {
         for (p in geocodeProviders(mode)) {
             if (!p.supportsLocationRadar()) continue
-            val resolved = runCatching { p.resolveCityByLocation(wgsLat, wgsLng) }.getOrNull()
+            val resolved = suspendRunCatching { p.resolveCityByLocation(wgsLat, wgsLng) }.getOrNull()
             if (!resolved.isNullOrBlank()) return resolved
         }
         return null
@@ -271,7 +301,7 @@ class TransitProviderCoordinator(
     ): String? {
         for (p in geocodeProviders(mode)) {
             if (!p.supportsLocationRadar()) continue
-            val resolved = runCatching { p.resolveDistrictByLocation(wgsLat, wgsLng) }.getOrNull()
+            val resolved = suspendRunCatching { p.resolveDistrictByLocation(wgsLat, wgsLng) }.getOrNull()
             if (!resolved.isNullOrBlank()) return resolved
         }
         return null
@@ -287,7 +317,7 @@ class TransitProviderCoordinator(
         var district: String? = null
         for (p in geocodeProviders(mode)) {
             if (!p.supportsLocationRadar()) continue
-            val (resolvedCity, resolvedDistrict) = runCatching {
+            val (resolvedCity, resolvedDistrict) = suspendRunCatching {
                 p.resolveLocationByCoords(wgsLat, wgsLng)
             }.getOrNull() ?: continue
             if (city == null && !resolvedCity.isNullOrBlank()) city = resolvedCity
@@ -306,7 +336,7 @@ class TransitProviderCoordinator(
         mode: EngineMode = EngineMode.CUSTOM
     ): List<NearbyStop> {
         val p = preferredProvider(mode)?.takeIf { it.supportsLocationRadar() } ?: return emptyList()
-        return runCatching { p.getNearbyStops(city, wgsLat, wgsLng, limit) }.getOrDefault(emptyList())
+        return suspendRunCatching { p.getNearbyStops(city, wgsLat, wgsLng, limit) }.getOrDefault(emptyList())
     }
 
     /**
@@ -315,15 +345,15 @@ class TransitProviderCoordinator(
     suspend fun search(
         city: TransitCity,
         keyword: String,
-        mode: EngineMode = EngineMode.CUSTOM,
         userLat: Double? = null,
-        userLng: Double? = null
+        userLng: Double? = null,
+        mode: EngineMode = EngineMode.CUSTOM
     ): TransitSearchResult {
         val raw = when (mode) {
             EngineMode.NONE -> null
             EngineMode.CUSTOM -> requireProvider(mode, "search").search(city, keyword, userLat, userLng)
             EngineMode.CHELAILE, EngineMode.MYGOLBS -> preferredProvider(mode)?.let {
-                runCatching { it.search(city, keyword, userLat, userLng) }.getOrNull()
+                suspendRunCatching { it.search(city, keyword, userLat, userLng) }.getOrNull()
             }
         }
         // 没有地铁的在途实时数据，地铁线路和纯地铁站不展示

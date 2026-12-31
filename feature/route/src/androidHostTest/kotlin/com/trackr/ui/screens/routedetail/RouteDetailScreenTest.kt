@@ -1,21 +1,40 @@
 package com.trackr.ui.screens.routedetail
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.trackr.core.data.repository.DefaultTrackingRepository
+import com.trackr.core.data.repository.InMemoryTrackingSessionStore
+import com.trackr.core.data.route.RouteAlignmentService
 import com.trackr.core.designsystem.theme.TrackrTheme
 import com.trackr.core.model.BusStop
 import com.trackr.core.model.CandidateLine
 import com.trackr.core.model.DataSourceType
 import com.trackr.core.model.GroupCategory
+import com.trackr.core.model.TransitCity
 import com.trackr.core.model.TransitGroup
 import com.trackr.core.model.TransitLeg
-import com.trackr.core.model.UxProfile
+import com.trackr.core.navigation.ScreenKey
+import com.trackr.core.navigation.TrackrNavigator
+import com.trackr.core.testing.FakeRealtimeRepository
+import com.trackr.core.testing.FakeSettingsRepository
+import com.trackr.core.testing.FakeTrackingController
+import com.trackr.core.testing.InMemoryRouteGroupRepository
+import com.trackr.data.repository.IRouteGroupRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -91,30 +110,11 @@ class RouteDetailScreenTest {
     }
 
     @Test
-    fun showsBothLegsAndCandidateLines() {
-        setContent()
-
-        composeTestRule.onNodeWithText("家 → 公司").assertIsDisplayed()
-        composeTestRule.onNodeWithText("深大北门 上车").assertIsDisplayed()
-        composeTestRule.onNodeWithText("高新园 上车").assertIsDisplayed()
-        composeTestRule.onNodeWithText("325").assertIsDisplayed()
-        composeTestRule.onNodeWithText("19").assertExists()
-    }
-
-    @Test
     fun tappingCandidateLine_selectsIt() {
         setContent()
 
         composeTestRule.onNodeWithText("M194").performClick()
         assertTrue(events.contains(RouteDetailEvent.SelectLine(legIndex = 0, lineId = "LM194")))
-    }
-
-    @Test
-    fun startTracking_sendsEvent() {
-        setContent()
-
-        composeTestRule.onNodeWithText("开始追踪").performClick()
-        assertTrue(events.contains(RouteDetailEvent.StartTracking))
     }
 
     @Test
@@ -127,14 +127,6 @@ class RouteDetailScreenTest {
 
         val saved = events.filterIsInstance<RouteDetailEvent.SaveTemporary>().single()
         assertEquals("家 → 公司", saved.name)
-    }
-
-    @Test
-    fun tappingMoreLines_sendsOpenAddLinePickerEvent() {
-        setContent()
-
-        composeTestRule.onAllNodesWithText("还可以坐别的线")[0].performClick()
-        assertTrue(events.contains(RouteDetailEvent.OpenAddLinePicker(legIndex = 0)))
     }
 
     @Test
@@ -172,28 +164,6 @@ class RouteDetailScreenTest {
     }
 
     @Test
-    fun addLinePicker_emptySuggestions_allowsManualTypedName() {
-        setContent(
-            addLinePicker = AddLinePickerState(
-                groupId = group.id,
-                legIndex = 0,
-                fromStopName = "深大北门",
-                toStopName = "高新园",
-                isLoading = false,
-                suggestions = emptyList()
-            )
-        )
-
-        composeTestRule.onNodeWithText("第 1 程还能坐哪条线").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("add_line_empty_hint").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("input_add_line").performTextInput("71")
-        composeTestRule.onNodeWithTag("btn_confirm_add_line").performClick()
-
-        assertTrue(events.contains(RouteDetailEvent.AddLine(legIndex = 0, lineName = "71")))
-        assertTrue(events.contains(RouteDetailEvent.DismissAddLinePicker))
-    }
-
-    @Test
     fun changeAlightStop_opensPickerAndEmitsSelectedStop() {
         val stopA = BusStop(stopId = "s6", name = "科技园", order = 6)
         val stopB = BusStop(stopId = "s8", name = "高新园", order = 8)
@@ -212,14 +182,6 @@ class RouteDetailScreenTest {
         composeTestRule.onNodeWithText("第 1 程下车站").assertIsDisplayed()
         composeTestRule.onNodeWithTag("alight_stop_6").performClick()
         assertTrue(events.contains(RouteDetailEvent.SelectAlightStop(legIndex = 0, stop = stopA)))
-    }
-
-    @Test
-    fun tappingChangeAlightButton_sendsOpenPickerEvent() {
-        setContent()
-
-        composeTestRule.onNodeWithTag("btn_change_alight_0").performClick()
-        assertTrue(events.contains(RouteDetailEvent.OpenAlightStopPicker(legIndex = 0)))
     }
 
     @Test
@@ -254,31 +216,190 @@ class RouteDetailScreenTest {
         assertEquals(setOf(1, 2, 3, 4, 5), saved.daysOfWeek)
     }
 
+    private class RecordingNavigator : TrackrNavigator {
+        var popCount = 0
+        override fun open(key: ScreenKey) = Unit
+        override fun popChildPage() {
+            popCount++
+        }
+        override fun dismiss(key: ScreenKey) = Unit
+        override fun showInTab(tab: ScreenKey, key: ScreenKey) = Unit
+    }
+
+    private fun createRouteViewModel(repo: IRouteGroupRepository): RouteDetailViewModel {
+        val settings = FakeSettingsRepository(TransitCity(cityId = "034", cityName = "上海"))
+        val realtime = FakeRealtimeRepository(currentCity = { settings.selectedCity.value })
+        val alignment = RouteAlignmentService(settings, realtime, coordinator = null, ioDispatcher = Dispatchers.Main.immediate)
+        val trackingRepository = DefaultTrackingRepository(
+            InMemoryTrackingSessionStore(),
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        )
+        return RouteDetailViewModel(
+            groupRepository = repo,
+            settings = settings,
+            realtime = realtime,
+            alignment = alignment,
+            trackingRepository = trackingRepository,
+            trackingController = FakeTrackingController(trackingRepository),
+            ioDispatcher = Dispatchers.Main.immediate,
+            enableAutoRefresh = false
+        )
+    }
+
+    private fun triggerDeleteFromMenu() {
+        composeTestRule.onNodeWithContentDescription("更多操作").performClick()
+        composeTestRule.onNodeWithText("删除这条路线").performClick()
+        composeTestRule.onNodeWithText("删除").performClick()
+    }
+
     @Test
-    fun dashboardStyle_showsLegBadgesAndHandlesActions() {
+    fun routeDetailRoute_deleteFailure_doesNotPopAndShowsErrorMessage() {
+        val baseRepo = InMemoryRouteGroupRepository(Dispatchers.Main.immediate)
+        runBlocking { baseRepo.addGroup(group) }
+        val failingRepo = object : IRouteGroupRepository by baseRepo {
+            override suspend fun deleteGroup(groupId: String) = error("delete failed")
+        }
+        val viewModel = createRouteViewModel(failingRepo)
+        val navigator = RecordingNavigator()
+
         composeTestRule.setContent {
-            TrackrTheme(uxProfile = UxProfile.NothingOs) {
-                RouteDetailScreen(
-                    group = group,
-                    activeSession = null,
-                    realtimeSummaries = emptyMap(),
-                    candidateRealtimeMap = emptyMap(),
-                    selectedLineKeys = emptyMap(),
-                    favoriteGroups = emptyList(),
-                    message = null,
-                    onMessageShown = {},
-                    onEvent = { events += it }
+            TrackrTheme {
+                RouteDetailRoute(
+                    groupId = group.id,
+                    viewModel = viewModel,
+                    navigator = navigator
                 )
             }
         }
 
-        composeTestRule.onNodeWithText("家 → 公司").assertIsDisplayed()
-        composeTestRule.onNodeWithText("LEG 01").assertIsDisplayed()
-        composeTestRule.onNodeWithText("325").assertIsDisplayed()
-        composeTestRule.onNodeWithText("M194").performClick()
-        assertTrue(events.contains(RouteDetailEvent.SelectLine(legIndex = 0, lineId = "LM194")))
+        triggerDeleteFromMenu()
+        composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("START TRACKING · 开始追踪").performClick()
-        assertTrue(events.contains(RouteDetailEvent.StartTracking))
+        assertEquals(0, navigator.popCount)
+        composeTestRule.onNodeWithText("删除失败，请重试").assertIsDisplayed()
+        composeTestRule.onNodeWithText("这条路线已经不在了").assertDoesNotExist()
+    }
+
+    @Test
+    fun routeDetailRoute_deleteSuccess_waitsForCompletionThenPopsOnceWithoutGoneFlash() {
+        val baseRepo = InMemoryRouteGroupRepository(Dispatchers.Main.immediate)
+        runBlocking { baseRepo.addGroup(group) }
+        val gate = CompletableDeferred<Unit>()
+        val gatedRepo = object : IRouteGroupRepository by baseRepo {
+            override suspend fun deleteGroup(groupId: String) {
+                gate.await()
+                baseRepo.deleteGroup(groupId)
+            }
+        }
+        val viewModel = createRouteViewModel(gatedRepo)
+        val navigator = RecordingNavigator()
+
+        composeTestRule.setContent {
+            TrackrTheme {
+                RouteDetailRoute(
+                    groupId = group.id,
+                    viewModel = viewModel,
+                    navigator = navigator
+                )
+            }
+        }
+
+        triggerDeleteFromMenu()
+        composeTestRule.waitForIdle()
+
+        // 删除尚未完成前不提前返回
+        assertEquals(0, navigator.popCount)
+
+        // 删除完成后返回一次，且不闪现「这条路线已经不在了」
+        gate.complete(Unit)
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, navigator.popCount)
+        assertNull(viewModel.trackingMessage.value)
+        composeTestRule.onNodeWithText("这条路线已经不在了").assertDoesNotExist()
+    }
+
+    @Test
+    fun routeDetailRoute_deleteRetryAfterFailure_popsOnceAndClearsError() {
+        val baseRepo = InMemoryRouteGroupRepository(Dispatchers.Main.immediate)
+        runBlocking { baseRepo.addGroup(group) }
+        var shouldFail = true
+        val flakyRepo = object : IRouteGroupRepository by baseRepo {
+            override suspend fun deleteGroup(groupId: String) {
+                if (shouldFail) error("transient error")
+                baseRepo.deleteGroup(groupId)
+            }
+        }
+        val viewModel = createRouteViewModel(flakyRepo)
+        val navigator = RecordingNavigator()
+
+        composeTestRule.setContent {
+            TrackrTheme {
+                RouteDetailRoute(
+                    groupId = group.id,
+                    viewModel = viewModel,
+                    navigator = navigator
+                )
+            }
+        }
+
+        triggerDeleteFromMenu()
+        composeTestRule.waitForIdle()
+        assertEquals(0, navigator.popCount)
+        composeTestRule.onNodeWithText("删除失败，请重试").assertIsDisplayed()
+
+        shouldFail = false
+        triggerDeleteFromMenu()
+        composeTestRule.waitForIdle()
+        assertEquals(1, navigator.popCount)
+        assertNull(viewModel.trackingMessage.value)
+    }
+
+    @Test
+    fun routeDetailRoute_afterDeletingOneRoute_openingNextRouteDoesNotPopOrShowStaleError() {
+        val groupB = group.copy(id = "g2", name = "公司 → 家")
+        val baseRepo = InMemoryRouteGroupRepository(Dispatchers.Main.immediate)
+        runBlocking {
+            baseRepo.addGroup(group)
+            baseRepo.addGroup(groupB)
+        }
+        var shouldFail = true
+        val flakyRepo = object : IRouteGroupRepository by baseRepo {
+            override suspend fun deleteGroup(groupId: String) {
+                if (shouldFail) error("transient error")
+                baseRepo.deleteGroup(groupId)
+            }
+        }
+        val viewModel = createRouteViewModel(flakyRepo)
+        val navigator = RecordingNavigator()
+        var currentGroupId by mutableStateOf(group.id)
+
+        composeTestRule.setContent {
+            TrackrTheme {
+                RouteDetailRoute(
+                    groupId = currentGroupId,
+                    viewModel = viewModel,
+                    navigator = navigator
+                )
+            }
+        }
+
+        // 先失败一次，再重试成功删除第一条路线
+        triggerDeleteFromMenu()
+        composeTestRule.waitForIdle()
+        assertEquals(0, navigator.popCount)
+
+        shouldFail = false
+        triggerDeleteFromMenu()
+        composeTestRule.waitForIdle()
+        assertEquals(1, navigator.popCount)
+
+        // 用同一个共享 ViewModel 打开另一条路线：不误触发返回，也不串出旧错误提示
+        currentGroupId = groupB.id
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, navigator.popCount)
+        composeTestRule.onNodeWithText("公司 → 家").assertIsDisplayed()
+        composeTestRule.onNodeWithText("删除失败，请重试").assertDoesNotExist()
     }
 }

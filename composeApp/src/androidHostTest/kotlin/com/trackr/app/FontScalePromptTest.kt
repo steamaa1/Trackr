@@ -54,10 +54,10 @@ class FontScalePromptTest {
     }
 
     @Test
-    fun largeFont_showsPrompt_notNowHidesForGood() {
+    fun atThreshold_showsPrompt_notNowHidesForGood() {
         val settings = FakeSettingsRepository()
         val viewModel = AppShellViewModel(settings)
-        composeTestRule.setContent { Shell(viewModel, fontScale = 1.5f) }
+        composeTestRule.setContent { Shell(viewModel, fontScale = FONT_SCALE_PROMPT_THRESHOLD) }
 
         composeTestRule.onNodeWithText(title).assertExists()
         composeTestRule.onNodeWithText("语音朗读", substring = true).assertExists()
@@ -109,16 +109,5 @@ class FontScalePromptTest {
         assertTrue(settings.fontScalePromptDismissed.value)
         assertEquals(64.dp, touchTarget)
         composeTestRule.onNodeWithText(title).assertDoesNotExist()
-    }
-
-    @Test
-    fun shell_followsSettings() {
-        val settings = FakeSettingsRepository()
-        val viewModel = AppShellViewModel(settings)
-        assertEquals(AppShellState(UiMode.Standard, fontScalePromptDismissed = false), viewModel.shell.value)
-
-        settings.setUiMode(UiMode.Elder)
-        composeTestRule.waitForIdle()
-        assertEquals(UiMode.Elder, viewModel.shell.value.uiMode)
     }
 }

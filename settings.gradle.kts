@@ -1,5 +1,5 @@
 pluginManagement {
-    // 约定插件：trackr.android.application / trackr.kmp.library / trackr.kmp.compose / trackr.kmp.feature
+    // 约定插件：trackr.android.application / trackr.android.test / trackr.kmp.library / trackr.kmp.compose / trackr.kmp.feature
     includeBuild("build-logic")
     repositories {
         google()
@@ -41,6 +41,9 @@ include(":feature:line")
 include(":feature:route")
 include(":feature:favorites")
 include(":feature:me")
+include(":feature:reminders")
+include(":feature:datasource")
+include(":feature:theme")
 include(":composeApp")
 // Baseline Profile 生成器 + Macrobenchmark（需连真机运行）
 include(":baselineprofile")

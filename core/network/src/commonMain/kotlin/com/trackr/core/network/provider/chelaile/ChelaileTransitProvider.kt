@@ -1,5 +1,6 @@
 package com.trackr.core.network.provider.chelaile
 
+import com.trackr.core.network.remote.common.suspendRunCatching
 import com.trackr.core.domain.math.RouteProjectionMath
 import com.trackr.core.domain.platform.MonotonicClock
 import com.trackr.core.domain.platform.ProcessMonotonicClock
@@ -124,7 +125,7 @@ class ChelaileTransitProvider(
                     if (needsFetch) {
                         // 补全只取线路与实时状态，与用户坐标无关，可按站台复用
                         val cacheKey = "${city.cityId}|${stop.physicalStId.orEmpty()}|${stop.stopId}"
-                        val subResult = runCatching {
+                        val subResult = suspendRunCatching {
                             nearbyCompletionCache.get(cacheKey) {
                                 completionSemaphore.withPermit {
                                     chelaileClient.getStopDetail(
@@ -194,7 +195,7 @@ class ChelaileTransitProvider(
                             // 其他物理站台的补全按站台缓存，10 秒轮询时不再每轮重复补全；
                             // 用户切到该站台后，页面会以它为主查询拿到最新实时数据
                             val cacheKey = "${city.cityId}|${stop.physicalStId}"
-                            val subResult = runCatching {
+                            val subResult = suspendRunCatching {
                                 platformCompletionCache.get(cacheKey) {
                                     completionSemaphore.withPermit {
                                         chelaileClient.getStopDetail(

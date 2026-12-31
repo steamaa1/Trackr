@@ -1,10 +1,30 @@
 package com.trackr.ui.screens.linedetail
 
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -12,95 +32,41 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trackr.core.designsystem.component.TrackrExpandableSection
-import com.trackr.core.designsystem.component.dashboard.*
-import com.trackr.core.model.*
-import com.trackr.core.domain.arrival.ArrivalText
-import com.trackr.core.domain.arrival.ArrivalState
-import com.trackr.core.domain.math.RouteProjectionMath
+import com.trackr.core.designsystem.component.dashboard.DashChip
+import com.trackr.core.designsystem.component.dashboard.DashRow
+import com.trackr.core.designsystem.component.dashboard.DashTile
+import com.trackr.core.designsystem.component.dashboard.DashTitle
+import com.trackr.core.designsystem.component.dashboard.InstrumentLabel
+import com.trackr.core.designsystem.component.dashboard.MatrixMetric
+import com.trackr.core.designsystem.component.dashboard.SignalDot
 import com.trackr.ui.perf.trackrLayoutTrace
 
-private fun LiveBus.distanceLabel() = RouteProjectionMath.formatDistanceText(distanceToTargetMeters)
-    .replace("公里", "KM").replace("米", "M")
-
-private val LineStatic.hours get() = "${ArrivalText.clockText(line.firstTime).ifBlank { "—" }}–${ArrivalText.clockText(line.lastTime).ifBlank { "—" }}"
-private val LineStatic.fare get() = line.price.removeSuffix("元").let {
-    if (it.split('~', '～', '-', '–').all { part -> part.trim().toDoubleOrNull() != null }) "¥$it" else it.ifBlank { "—" }
-}
-
-private fun LineDetailUiState.approaching(): List<LiveBus> {
-    val remaining = live?.buses.orEmpty().toMutableList()
-    return buildList {
-        repeat(3) {
-            val next = ArrivalText.nearestBus(selectedStop?.order ?: 1, remaining) ?: return@buildList
-            remaining.remove(next)
-            add(next)
-        }
-    }
-}
-
+/** Bento 线路看板薄渲染壳：只消费预计算的 [LineDashboardModel] 与回调 */
 @Composable
 internal fun LineDashboard(
-    state: LineDetailUiState, static: LineStatic, collapsed: Boolean, toggle: () -> Unit,
-    onEvent: (LineDetailEvent) -> Unit, modifier: Modifier, pick: () -> Unit
+    model: LineDashboardModel,
+    modifier: Modifier = Modifier,
 ) {
-    val order = state.selectedStop?.order ?: 1
-    val live = state.live
-    val buses = remember(live, order) { state.approaching() }
-    val nearest = buses.firstOrNull()
-    val status = remember(static, live, order) {
-        dashboardArrival(static, live, order, live?.updatedAtMillis?.takeIf { it > 0 }?.let { ArrivalText.localTimeOf(it) })
-    }
-    val arrival = status.arrival
-    val showLive = status.isLive && state.errorMessage == null
-    val display = remember(arrival) { ArrivalText.format(arrival) }
-    val hoursText = remember(static.line.firstTime, static.line.lastTime) { static.hours }
-    val fareText = remember(static.line.price) { static.fare }
-    val onOpenTimetable = remember(onEvent) { { onEvent(LineDetailEvent.OpenTimetable) } }
-    val onOpenBusList = remember(onEvent) { { onEvent(LineDetailEvent.OpenBusList) } }
-    val eta = when (arrival) {
-        is ArrivalState.Arriving -> "NOW"
-        is ArrivalState.OnTheWay -> arrival.minutes?.let { "$it MIN" } ?: display.headline
-        ArrivalState.Loading -> display.detail
-        else -> display.headline
-    }
-    val nextMinutes = remember(buses) {
-        buses.drop(1).mapNotNull { ArrivalText.minutesOf(it.etaSeconds) }
-    }
-    val plateDistance = remember(nearest) {
-        listOfNotNull(nearest?.friendlyPlate, nearest?.distanceLabel())
-            .filter { it.isNotBlank() }
-            .joinToString(" · ")
-    }
-    val liveBusCount = live?.buses?.size ?: 0
-
     Column(modifier.trackrLayoutTrace("line_dashboard"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LineDashboardHeroTile(
-            statusLabel = when {
-                state.errorMessage != null -> "更新失败"
-                showLive -> "LIVE ARRIVAL"
-                else -> status.label
-            },
-            showLive = showLive,
-            collapsed = collapsed,
-            eta = eta,
-            headline = display.headline,
-            detail = display.detail,
-            stopsAway = (arrival as? ArrivalState.OnTheWay)?.stopsAway,
-            stopName = state.selectedStop?.name ?: "选择候车站",
-            plateDistance = plateDistance,
-            nextMinutes = nextMinutes,
-            liveBusCount = liveBusCount,
-            onToggle = toggle,
-            onPickStop = pick,
-            onOpenBusList = onOpenBusList,
+            statusLabel = model.statusLabel,
+            showLive = model.showLive,
+            collapsed = model.collapsed,
+            eta = model.eta,
+            headline = model.headline,
+            detail = model.detail,
+            stopsAwayLabel = model.stopsAwayLabel,
+            stopName = model.stopName,
+            plateDistance = model.plateDistance,
+            nextChips = model.nextChips,
+            canOpenBusList = model.canOpenBusList,
+            allBusesLabel = model.allBusesLabel,
+            onToggle = model.onToggle,
+            onPickStop = model.onPickStop,
+            onOpenBusList = model.onOpenBusList,
         )
-        TrackrExpandableSection(expanded = !collapsed, label = "line_dashboard_metrics") {
-            LineDashboardMetaPill(
-                hoursText = hoursText,
-                fareText = fareText,
-                stopCount = static.stops.size,
-                onOpenTimetable = onOpenTimetable,
-            )
+        TrackrExpandableSection(expanded = !model.collapsed, label = "line_dashboard_metrics") {
+            LineDashboardMetaPill(meta = model.meta)
         }
     }
 }
@@ -114,11 +80,12 @@ private fun LineDashboardHeroTile(
     eta: String,
     headline: String,
     detail: String,
-    stopsAway: Int?,
+    stopsAwayLabel: String?,
     stopName: String,
     plateDistance: String,
-    nextMinutes: List<Int>,
-    liveBusCount: Int,
+    nextChips: List<String>,
+    canOpenBusList: Boolean,
+    allBusesLabel: String,
     onToggle: () -> Unit,
     onPickStop: () -> Unit,
     onOpenBusList: () -> Unit,
@@ -127,6 +94,16 @@ private fun LineDashboardHeroTile(
     val muted = remember(ink) { ink.copy(alpha = .68f) }
     val dividerColor = remember(ink) { ink.copy(alpha = .14f) }
     val chipBg = remember(ink) { ink.copy(alpha = .1f) }
+    var exitAllBusesLabel by remember { mutableStateOf(allBusesLabel) }
+    var exitNextChips by remember { mutableStateOf(nextChips) }
+    if (canOpenBusList) {
+        SideEffect {
+            exitAllBusesLabel = allBusesLabel
+            exitNextChips = nextChips
+        }
+    }
+    val displayedAllBusesLabel = if (canOpenBusList) allBusesLabel else exitAllBusesLabel
+    val displayedNextChips = if (canOpenBusList) nextChips else exitNextChips
     DashTile(inverse = true, padding = 16, gap = 10, onClick = onToggle) {
         DashRow {
             if (showLive) SignalDot(modifier = Modifier.testTag("line_live_indicator"))
@@ -154,11 +131,11 @@ private fun LineDashboardHeroTile(
                     }
                     Column(Modifier.weight(1f).clickable(onClick = onPickStop), horizontalAlignment = Alignment.End) {
                         DashTitle(stopName)
-                        if (stopsAway == null) {
+                        if (stopsAwayLabel == null) {
                             Text(detail, fontSize = 11.sp, lineHeight = 15.sp, color = muted)
                         } else {
                             InstrumentLabel(
-                                text = if (stopsAway == 1) "1 STOP AWAY" else "$stopsAway STOPS AWAY",
+                                text = stopsAwayLabel,
                                 modifier = Modifier.padding(top = 4.dp),
                                 color = muted,
                                 size = 11,
@@ -167,7 +144,7 @@ private fun LineDashboardHeroTile(
                     }
                 }
                 TrackrExpandableSection(
-                    expanded = liveBusCount > 0,
+                    expanded = canOpenBusList,
                     label = "line_dashboard_hero_footer",
                 ) {
                     Column {
@@ -179,17 +156,19 @@ private fun LineDashboardHeroTile(
                                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                nextMinutes.forEachIndexed { i, minutes ->
+                                displayedNextChips.forEach { chipLabel ->
                                     DashChip(
-                                        label = if (i == 0) "NEXT ${minutes}M" else "${minutes}M",
+                                        label = chipLabel,
                                         background = chipBg,
                                         ink = muted,
                                     )
                                 }
                             }
                             InstrumentLabel(
-                                text = "ALL $liveBusCount BUSES →",
-                                modifier = Modifier.clickable(onClick = onOpenBusList).padding(vertical = 5.dp),
+                                text = displayedAllBusesLabel,
+                                modifier = Modifier
+                                    .clickable(enabled = canOpenBusList, onClick = onOpenBusList)
+                                    .padding(vertical = 5.dp),
                                 color = ink,
                                 size = 11,
                             )
@@ -201,46 +180,42 @@ private fun LineDashboardHeroTile(
     }
 }
 
-/** 静态运营信息单行胶囊（运营时间 · 票价 · 站数 + 时刻表入口）：仅依赖基础类型参数，实时车辆轮询时完整跳过重组。 */
+/** 先为时刻表留出空间，运营信息按实际宽度换行。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LineDashboardMetaPill(
-    hoursText: String,
-    fareText: String,
-    stopCount: Int,
-    onOpenTimetable: () -> Unit,
+    meta: LineMetaModel,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 40.dp)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(20.dp))
             .background(colors.surface)
-            .clickable(onClick = onOpenTimetable)
+            .clickable(onClick = meta.onOpenTimetable)
             .testTag("line_meta_pill")
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            InstrumentLabel(hoursText, color = colors.onSurface, size = 11)
-            InstrumentLabel("·", color = colors.onSurfaceVariant, size = 11)
-            InstrumentLabel(fareText, color = colors.onSurfaceVariant, size = 11)
-            InstrumentLabel("·", color = colors.onSurfaceVariant, size = 11)
-            InstrumentLabel("$stopCount 站", color = colors.onSurfaceVariant, size = 11)
+            InstrumentLabel(meta.bentoHoursText, color = colors.onSurface, size = 11, maxLines = Int.MAX_VALUE)
+            InstrumentLabel(meta.bentoFareText, size = 11, maxLines = Int.MAX_VALUE)
+            InstrumentLabel(meta.bentoStopCountLabel, size = 11, maxLines = Int.MAX_VALUE)
         }
-        InstrumentLabel("时刻表 →", color = colors.onSurfaceVariant, size = 10)
+        InstrumentLabel(meta.bentoTimetableLabel, color = colors.onSurfaceVariant, size = 10)
     }
 }
 
 @Composable
-internal fun TimelineLabel(horizontal: Boolean) {
+internal fun TimelineLabel(label: String) {
     InstrumentLabel(
-        text = if (horizontal) "ROUTE TIMELINE · HORIZONTAL" else "ROUTE TIMELINE · VERTICAL",
+        text = label,
         modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp),
         size = 11,
     )

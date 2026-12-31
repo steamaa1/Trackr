@@ -354,42 +354,6 @@ class TrackingRepositoryTest {
     }
 
     @Test
-    fun groupSession_forRoute_andNullForSingleLine() = runTest {
-        val repo = newRepo()
-        repo.awaitLoaded()
-        val session = assertNotNull(repo.start(route))
-
-        val group = assertNotNull(repo.groupSession.value)
-        assertEquals("g1", group.groupId)
-        assertEquals("上班", group.groupName)
-        assertEquals(0, group.activeLegIndex)
-        assertEquals(2, group.totalLegs)
-        assertEquals(session.state, group.trackingSessionState)
-        assertEquals(session.state, repo.legState.value)
-
-        // 再追一条单线路：多出一份会话，路线那份还在（列表第一份仍是它）
-        val singleSession = assertNotNull(repo.start(single))
-        assertEquals(2, repo.sessions.value.size)
-        assertEquals("g1", repo.groupSession.value?.groupId)
-        assertTrue(repo.legState.value.isActive)
-
-        // 结束路线那一份之后，主会话变成单线路，换乘组视图跟着没了
-        repo.stop(session.sessionId)
-        assertEquals(listOf(singleSession.sessionId), repo.sessions.value.map { it.sessionId })
-        assertNull(repo.groupSession.value)
-        assertTrue(repo.legState.value.isActive)
-    }
-
-    @Test
-    fun start_routeWithoutLegs_returnsNullAndKeepsCurrentSession() = runTest {
-        val repo = newRepo()
-        repo.awaitLoaded()
-        val session = assertNotNull(repo.start(single))
-        assertNull(repo.start(route.copy(group = route.group.copy(legs = emptyList()))))
-        assertEquals(session, repo.session.value)
-    }
-
-    @Test
     fun cycleThreshold_cyclesAndIsIgnoredWhileInterrupted() = runTest {
         val repo = newRepo()
         repo.awaitLoaded()

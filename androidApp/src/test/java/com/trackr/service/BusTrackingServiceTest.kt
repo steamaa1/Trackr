@@ -7,6 +7,8 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import com.trackr.TrackrApp
+import com.trackr.core.data.repository.RealtimeRepository
+import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.data.repository.TrackingRepository
 import com.trackr.core.domain.platform.Announcer
 import com.trackr.core.domain.platform.LocationSource
@@ -26,8 +28,8 @@ import com.trackr.core.model.TransitLeg
 import com.trackr.core.model.UserFix
 import com.trackr.core.testing.FakeAnnouncer
 import com.trackr.core.testing.FakeLocationSource
-import com.trackr.data.repository.FakeTransitRepository
-import com.trackr.data.repository.ITransitRepository
+import com.trackr.core.testing.FakeRealtimeRepository
+import com.trackr.core.testing.FakeSettingsRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -48,14 +50,19 @@ import java.time.Duration
 
 /**
  * 追踪服务（Robolectric，SDK 34）：前台服务类型、定位开关、会话结束时停服务。
- * 实时数据用 [FakeTransitRepository]，定位用 [FakeLocationSource]，会话用 App 里真实的 [TrackingRepository]。
+ * 实时数据用 [FakeRealtimeRepository]，设置用 [FakeSettingsRepository]，定位用 [FakeLocationSource]，会话用 App 里真实的 [TrackingRepository]。
  */
 @RunWith(RobolectricTestRunner::class)
 class BusTrackingServiceTest {
 
+    private class TestTransitHolder(
+        val settings: FakeSettingsRepository = FakeSettingsRepository(),
+        val realtime: FakeRealtimeRepository = FakeRealtimeRepository(currentCity = { settings.selectedCity.value })
+    )
+
     private lateinit var app: TrackrApp
     private lateinit var location: FakeLocationSource
-    private lateinit var transit: FakeTransitRepository
+    private lateinit var transit: TestTransitHolder
     private val trackingRepository: TrackingRepository get() = GlobalContext.get().get()
     private val notificationManager: NotificationManager
         get() = app.getSystemService(Application.NOTIFICATION_SERVICE) as NotificationManager
@@ -64,11 +71,12 @@ class BusTrackingServiceTest {
     fun setup() {
         app = ApplicationProvider.getApplicationContext()
         location = FakeLocationSource(precisePermission = true)
-        transit = FakeTransitRepository()
+        transit = TestTransitHolder()
         loadKoinModules(
             module {
                 single<LocationSource> { location }
-                single<ITransitRepository> { transit }
+                single<SettingsRepository> { transit.settings }
+                single<RealtimeRepository> { transit.realtime }
             }
         )
     }
@@ -175,26 +183,6 @@ class BusTrackingServiceTest {
     }
 
     @Test
-    fun singleLine_takesLocationType_withAutoStopAfterBoarding() {
-        transit.realtime.lineDetailResult = Result.success(
-            lineDetail("L59", listOf(LiveBus(busId = "b1", plateOrFleetNo = "闽B1", order = 6, segmentProgress = 0.5f)))
-        )
-        // 默认开着「上车后自动结束追踪」：单线路也要定位（判人有没有跟着车走），前台就得带 location 类型
-        val session = requireNotNull(trackingRepository.start(singleTarget()))
-        val service = startService(session.sessionId).get()
-
-        assertEquals(
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
-            service.lastForegroundServiceType
-        )
-        waitUntil("第一次轮询写回仓库") { trackingRepository.legState.value.currentBusId == "b1" }
-        assertEquals(LegPhase.SINGLE, trackingRepository.legState.value.legPhase)
-        // 车还有 1 站：这时候开始取定位，车到站后才判得出人有没有跟着走
-        assertEquals(LocationCadence.Tier.WAITING_NEAR, service.currentLocationTier)
-        assertEquals(listOf(LocationCadence.Tier.WAITING_NEAR), location.requestedTiers)
-    }
-
-    @Test
     fun singleLine_autoStopOff_neverAsksForLocationType() {
         transit.settings.setAutoStopAfterBoarding(false)
         transit.realtime.lineDetailResult = Result.success(
@@ -291,20 +279,6 @@ class BusTrackingServiceTest {
     }
 
     @Test
-    fun voiceOff_alertIsNotSpoken() {
-        val announcer = FakeAnnouncer()
-        loadKoinModules(module { single<Announcer> { announcer } })
-        transit.realtime.lineDetailResult = Result.success(
-            lineDetail("L59", listOf(LiveBus(busId = "b1", plateOrFleetNo = "闽B1", order = 7, segmentProgress = 1f, isArrived = true)))
-        )
-        val session = requireNotNull(trackingRepository.start(singleTarget()))
-        startService(session.sessionId).get()
-        waitUntil("轮询过一轮") { trackingRepository.sessionById(session.sessionId)?.state?.hasTriggeredArrivedAlert == true }
-
-        assertTrue(announcer.spoken.isEmpty())
-    }
-
-    @Test
     fun staleStartRequest_entersForegroundThenStops() {
         val session = requireNotNull(trackingRepository.start(singleTarget()))
         // 启动请求还没到，用户又点了结束
@@ -354,7 +328,7 @@ class BusTrackingServiceTest {
         val session = requireNotNull(trackingRepository.start(watchTarget()))
         val service = startService(session.sessionId).get()
 
-        // Q17：一起等也要 location 类型
+        // 一起等也要 location 类型
         assertEquals(
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
             service.lastForegroundServiceType

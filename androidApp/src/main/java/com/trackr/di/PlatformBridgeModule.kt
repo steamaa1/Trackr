@@ -24,7 +24,6 @@ import com.trackr.core.domain.platform.SystemSettingsLauncher
 import com.trackr.core.domain.platform.TransitCodeLauncher
 import com.trackr.core.model.TransitCodeProvider
 import com.trackr.data.diagnostics.AndroidBoardingTraceLog
-import com.trackr.data.repository.ITransitRepository
 import com.trackr.platform.speech.AndroidTtsAnnouncer
 import com.trackr.service.ArrivalAlertNotifier
 import com.trackr.service.LiveProgressNotifier
@@ -38,7 +37,9 @@ import com.trackr.ui.platform.NotificationHealth
 import com.trackr.ui.platform.NotificationHealthAccess
 import com.trackr.util.SignatureUtils
 import com.trackr.util.TransitCodeHelper
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -60,17 +61,17 @@ val platformBridgeModule: Module = module {
         (it as? AndroidTtsAnnouncer)?.shutdown()
     }
     single<LiveUpdateSettings> { AndroidLiveUpdateSettings }
-    // 「我的」页「状态栏胶囊」入口
+    // 「我的」页「实时活动通知」入口
     single<LiveUpdateAccess> { AndroidLiveUpdateAccess(androidContext(), get()) }
     // 「我的」页的通知可靠性体检：通知权限 / 到站强提醒渠道 / 追踪进度渠道
     single<NotificationHealthAccess> { AndroidNotificationHealthAccess(androidContext()) }
-    single<UserLocationStore> { TransitUserLocationStore(get()) }
+    single<UserLocationStore> { AndroidUserLocationStore() }
     // 判上车的判定记录（issue #49）：追踪服务写、「我的」页导出
     single<BoardingTraceLog> { AndroidBoardingTraceLog(androidContext(), get(AppScopeQualifier)) }
-    // 收藏分组一次性数据修复的版本号（原来在 viewModelModule 里给 FavoritesGroupViewModel 现建）
+    // 收藏分组一次性数据修复的版本号
     single<LocalMigrationFlags> { StoreMigrationFlags(get()) }
     factory { androidAppVersion(androidContext()) }
-    // 构建时注入的高德 Key（和 StorageBackend 里给 AmapKeyRepository 的是同一组值）；「更多」页 Key 对话框判断「已配置」用
+    // 构建时注入的高德 Key（和 StorageBackend 里给 AmapKeyRepository 的是同一组值）；「高德 Key」页判断「已配置」用
     single { AmapKeyDefaults(androidKey = BuildConfig.AMAP_ANDROID_KEY, webKey = BuildConfig.AMAP_WEB_KEY, hasAndroidMapSdk = true) }
 }
 
@@ -141,7 +142,7 @@ object AndroidLiveUpdateSettings : LiveUpdateSettings {
 }
 
 /**
- * 「我的」页「实时活动通知」那一行（原来叫「状态栏胶囊」）：判断和跳转经 [LiveUpdateSettings]，用 applicationContext（
+ * 「我的」页「实时活动通知」那一行：判断和跳转经 [LiveUpdateSettings]，用 applicationContext（
  * 厂商适配对象打开设置页时都带 NEW_TASK）。
  *
  * 只判断「这台机器有没有 / 用户开没开」，不判断各家叫什么名字——界面上统一叫「实时活动通知」。
@@ -218,14 +219,19 @@ class AndroidNotificationHealthAccess(context: Context) : NotificationHealthAcce
     }
 }
 
-/** 首页定位写入的最近坐标：仍存在 [ITransitRepository] 里，这里只是把那两个成员露给功能模块 */
-class TransitUserLocationStore(private val repository: ITransitRepository) : UserLocationStore {
-    override val userLocation: StateFlow<Pair<Double, Double>?> get() = repository.userLocation
+/** 首页定位写入的最近坐标（WGS-84），仅由首页定位更新 */
+class AndroidUserLocationStore : UserLocationStore {
+    private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(null)
+    override val userLocation: StateFlow<Pair<Double, Double>?> = _userLocation.asStateFlow()
 
-    override fun updateUserLocation(lat: Double, lng: Double) = repository.updateUserLocation(lat, lng)
+    override fun updateUserLocation(lat: Double, lng: Double) {
+        if (lat > 0.0 && lng > 0.0) {
+            _userLocation.value = lat to lng
+        }
+    }
 }
 
-/** 当前安装包的版本号（原 `AboutViewModel.getDefaultAppVersion`，读不到时 1 / 0.0.1） */
+/** 当前安装包的版本号（读不到时回落 1 / 0.0.1） */
 fun androidAppVersion(context: Context): AppVersionInfo {
     val (code, name) = runCatching {
         val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

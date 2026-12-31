@@ -5,17 +5,16 @@ import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.trackr.TrackrApp
+import com.trackr.core.data.repository.RealtimeRepository
 import com.trackr.core.domain.platform.TrackingController
 import com.trackr.core.domain.tracking.WatchTogetherRoute
 import com.trackr.core.model.ScheduledReminder
 import com.trackr.core.model.TrackingTarget
 import com.trackr.core.model.WatchLine
+import com.trackr.core.testing.FakeRealtimeRepository
 import com.trackr.core.testing.FakeTrackingController
-import com.trackr.data.repository.FakeTransitRepository
 import com.trackr.data.repository.IRouteGroupRepository
 import com.trackr.data.repository.IScheduledReminderRepository
-import com.trackr.data.repository.ITransitRepository
-import com.trackr.util.ReminderAlarmScheduler
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,7 +36,7 @@ class ScheduledReminderReceiverTest {
 
     private lateinit var app: TrackrApp
 
-    /** App 启动时 Koin 构建的真实仓库（原来是 app.reminderRepository） */
+    /** App 启动时 Koin 构建的真实仓库 */
     private val reminderRepository: IScheduledReminderRepository
         get() = GlobalContext.get().get()
     private lateinit var receiver: ScheduledReminderReceiver
@@ -46,12 +45,6 @@ class ScheduledReminderReceiverTest {
     fun setup() {
         app = ApplicationProvider.getApplicationContext()
         receiver = ScheduledReminderReceiver()
-    }
-
-    @Test
-    fun testReceiveInvalidAction_doesNothing() {
-        val intent = Intent("invalid.action")
-        receiver.onReceive(app, intent)
     }
 
     @Test
@@ -134,29 +127,6 @@ class ScheduledReminderReceiverTest {
     )
 
     @Test
-    fun testShouldAutoStartTracking_requiresExactAlarm() {
-        val reminder = autoStartReminder("auto-1")
-        assertTrue(ScheduledReminderReceiver.shouldAutoStartTracking(reminder, canScheduleExact = true))
-        // 非精确闹钟触发：没有后台启动前台服务的豁免，必须降级为通知
-        assertFalse(ScheduledReminderReceiver.shouldAutoStartTracking(reminder, canScheduleExact = false))
-        // 未配置自动追踪
-        assertFalse(
-            ScheduledReminderReceiver.shouldAutoStartTracking(
-                reminder.copy(autoStartLiveTracking = false),
-                canScheduleExact = true
-            )
-        )
-    }
-
-    @Test
-    fun testCanScheduleExact_reflectsAlarmPermission() {
-        ShadowAlarmManager.setCanScheduleExactAlarms(false)
-        assertFalse(ReminderAlarmScheduler.canScheduleExact(app))
-        ShadowAlarmManager.setCanScheduleExactAlarms(true)
-        assertTrue(ReminderAlarmScheduler.canScheduleExact(app))
-    }
-
-    @Test
     fun testTryStartTracking_whenServiceStartNotAllowed_returnsFalse() {
         val reminder = autoStartReminder("auto-2")
         // 模拟 Android 12+ ForegroundServiceStartNotAllowedException（IllegalStateException 子类）
@@ -166,42 +136,14 @@ class ScheduledReminderReceiverTest {
         assertFalse(started)
     }
 
-    @Test
-    fun testTryStartTracking_whenControllerRefuses_returnsFalse() {
-        val reminder = autoStartReminder("auto-2b")
-        assertFalse(receiver.tryStartTracking(reminder) { false })
-    }
-
-    @Test
-    fun testTryStartTracking_whenStarterSucceeds_passesSingleLineTarget() {
-        val reminder = autoStartReminder("auto-3").copy(totalStops = 12, mygolbsCityCode = "350300")
-        var passed: TrackingTarget? = null
-        val started = receiver.tryStartTracking(reminder) { target ->
-            passed = target
-            true
-        }
-        assertTrue(started)
-        val single = passed as TrackingTarget.SingleLine
-        assertEquals("034", single.cityId)
-        assertEquals("line-101", single.lineId)
-        assertEquals("70路", single.lineName)
-        assertEquals("科技园", single.endStopName)
-        assertEquals("stop-5", single.targetStopId)
-        assertEquals("大冲", single.targetStopName)
-        assertEquals(5, single.targetOrder)
-        assertEquals(12, single.totalStops)
-        assertEquals(2, single.alertThresholdStops)
-        assertEquals("350300", single.mygolbsCityCode)
-    }
-
-    // ---------------------------------------------------------------- 降级（8e0c41e）
+    // ---------------------------------------------------------------- 降级
 
     private fun installFakes(startResult: Boolean): FakeTrackingController {
         val controller = FakeTrackingController().apply { this.startResult = startResult }
         loadKoinModules(
             module {
                 single<TrackingController> { controller }
-                single<ITransitRepository> { FakeTransitRepository() }
+                single<RealtimeRepository> { FakeRealtimeRepository() }
             }
         )
         return controller
@@ -315,6 +257,51 @@ class ScheduledReminderReceiverTest {
         assertEquals(1, accepting.started.size)
         assertNull(postedReminderNotification(reminder.id))
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    }
+
+    @Test
+    fun testPeriodicOrphanedRouteReminder_doesNotReschedule_andDisablesItself() = runBlocking {
+        val delegate = com.trackr.core.testing.FakeReminderAlarms()
+        val scheduledCalls = mutableListOf<String>()
+        val fakeAlarms = object : com.trackr.core.domain.platform.ReminderAlarms by delegate {
+            override fun schedule(reminder: ScheduledReminder) {
+                scheduledCalls += reminder.id
+                delegate.schedule(reminder)
+            }
+        }
+        loadKoinModules(
+            module {
+                single<com.trackr.core.domain.platform.ReminderAlarms> { fakeAlarms }
+            }
+        )
+        val orphan = ScheduledReminder(
+            id = "rem-orphan-periodic",
+            enabled = true,
+            hour = 8,
+            minute = 0,
+            daysOfWeek = setOf(1, 2, 3, 4, 5),
+            cityId = "034",
+            cityName = "上海",
+            lineId = "L8",
+            lineName = "已删路线",
+            direction = 0,
+            endStopName = "8路",
+            targetStopId = "st_x",
+            targetStopName = "站点x",
+            targetOrder = 4,
+            routeGroupId = "deleted-route-id"
+        )
+        reminderRepository.saveReminder(orphan)
+        val callsAfterSave = scheduledCalls.size
+        assertNotNull(delegate.scheduled[orphan.id])
+
+        ScheduledReminderReceiver().handleReminderTrigger(app, orphan.id)
+
+        // 应被禁用并取消闹钟，且不再续排到新时刻、不发通知
+        assertFalse(reminderRepository.getReminderById(orphan.id)!!.enabled)
+        assertEquals(callsAfterSave, scheduledCalls.size)
+        assertNull(delegate.scheduled[orphan.id])
+        assertNull(postedReminderNotification(orphan.id))
     }
 
     @Test

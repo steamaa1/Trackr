@@ -2,7 +2,7 @@
 
 Trackr 默认内置旧版车来了、掌上公交两套实时公交数据源（接口地址固定在客户端内，不在界面编辑），可在「我的 → 数据源」切换或停用。
 
-此外，用户可以在「我的 → 数据源」里自行选用两种接入方式：
+用户在 App 的「我的 → 数据来源 → 添加数据源」里可以选用两种接入方式；此外还可直接切换或停用两个内置旧版数据源：
 1. **标准协议模式（本文档，v1）**：填写一个**自己部署**的服务地址（可选访问令牌），App 按本文档定义的 HTTP + JSON 协议与该服务通信；
 2. **本地 JSON 规则模式（见 [rule-schema-v1.md](rule-schema-v1.md)）**：直接导入或粘贴一份声明式 JSON 规则，由客户端按规则请求你指定的 HTTPS 接口并做字段映射，无需部署中转服务器。
 
@@ -268,4 +268,4 @@ if __name__ == "__main__":
 | Provider 契约 | `core/network/src/commonMain/kotlin/com/trackr/core/network/provider/ITransitProvider.kt` |
 | 协调器（城市补全、搜索过滤） | `core/data/src/commonMain/kotlin/com/trackr/core/data/provider/TransitProviderCoordinator.kt` |
 | 配置模型 | `CustomSourceConfig`（`core/model/.../TransitModels.kt`） |
-| 设置页 | `feature/me/src/commonMain/kotlin/com/trackr/ui/screens/me/DataSourceScreen.kt` |
+| 设置页 | `feature/datasource/src/commonMain/kotlin/com/trackr/ui/screens/me/DataSourceScreen.kt` |

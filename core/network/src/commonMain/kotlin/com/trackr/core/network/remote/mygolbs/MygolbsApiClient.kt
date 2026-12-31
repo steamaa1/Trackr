@@ -1,5 +1,6 @@
 package com.trackr.core.network.remote.mygolbs
 
+import com.trackr.core.network.remote.common.suspendRunCatching
 import com.trackr.core.domain.math.RouteProjectionMath
 import com.trackr.core.domain.platform.MonotonicClock
 import com.trackr.core.domain.platform.ProcessMonotonicClock
@@ -1017,7 +1018,7 @@ class MygolbsApiClient(
         }
 
         // 103 可能已经在看线路详情时拉过，命中 12 小时缓存就只多打一次 207
-        val static = runCatching {
+        val static = suspendRunCatching {
             loadRouteStatic(effectiveCode, effectiveCity, lineName, direction)
         }.getOrNull()
         val routeId = static?.routeId.orEmpty()
@@ -1025,7 +1026,7 @@ class MygolbsApiClient(
             return@withContext fallbackTimetable(line, static, lineName)
         }
 
-        val raw = runCatching {
+        val raw = suspendRunCatching {
             timetableCache.get("$routeId|$direction") {
                 fetchTimetable(effectiveCity, direction, routeId)
             }

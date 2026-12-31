@@ -1,6 +1,6 @@
 package com.trackr.feature.bus.home
 
-import com.trackr.core.designsystem.theme.SlotRenderer
+import com.trackr.core.model.ComponentStyle
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,91 +54,87 @@ import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 
 /**
- * 「附近」：固定 6 个站（v3），每个站一张卡，站名一行点进站点页，下面每条线一行点进线路页。
+ * 「附近」：固定 6 个站，每个站一张卡，站名一行点进站点页，下面每条线一行点进线路页。
  * 卡里的线不多，用 Column 不用 Lazy。
  */
 internal fun LazyGridScope.nearbySection(
-    state: BusHomeUiState,
-    style: SlotRenderer,
+    model: NearbySectionModel,
+    style: ComponentStyle,
     wideText: Boolean = false,
     colors: ColorScheme,
     cardShape: Shape,
     originRegistry: SharedOriginRegistry? = null,
-    onEvent: (BusHomeEvent) -> Unit
 ) {
+    val isBento = style == ComponentStyle.Bento
+    val header = model.header
     fullWidthItem(key = "nearby_header", contentType = "section_header") {
-        style.Render(bento = {
-            DashboardNearbyHeader(state, onEvent)
-        }, classic = {
+        if (isBento) {
+            DashboardNearbyHeader(header)
+        } else {
             SectionHeader(
-                title = stringResource(BusRes.string.bus_nearby_title),
+                title = header.title,
                 modifier = Modifier.testTag(BusHomeTags.NEARBY_HEADER),
-                trailing = if (state.nearbyCards.isNotEmpty()) {
+                trailing = if (header.showSort) {
                     {
                         LineSortToggle(
-                            sortByArrival = state.sortNearbyByArrival,
-                            onChange = { onEvent(BusHomeEvent.SetNearbySortByArrival(it)) }
+                            sortByArrival = header.sortByArrival,
+                            onChange = header.onSortChange,
                         )
                     }
                 } else {
                     null
                 }
             )
-        })
+        }
     }
 
     when {
-        state.nearbyCards.isEmpty() && state.isBusy -> fullWidthItem(key = "nearby_loading", contentType = "loading") {
+        model.showLoading -> fullWidthItem(key = "nearby_loading", contentType = "loading") {
             Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(strokeWidth = 3.dp)
             }
         }
-        state.nearbyCards.isEmpty() && state.nearbyError != null -> fullWidthItem(key = "nearby_error", contentType = "empty_hint") {
-            EmptyHint(text = state.nearbyError) {
-                TextButton(onClick = { onEvent(BusHomeEvent.Refresh) }) { Text(stringResource(Res.string.action_retry)) }
+        model.errorText != null -> fullWidthItem(key = "nearby_error", contentType = "empty_hint") {
+            EmptyHint(text = model.errorText) {
+                TextButton(onClick = model.onRetry) { Text(stringResource(Res.string.action_retry)) }
             }
         }
-        state.nearbyCards.isEmpty() -> fullWidthItem(key = "nearby_empty", contentType = "empty_hint") {
+        model.showEmpty -> fullWidthItem(key = "nearby_empty", contentType = "empty_hint") {
             EmptyHint(text = stringResource(BusRes.string.bus_nearby_empty)) {
-                TextButton(onClick = { onEvent(BusHomeEvent.RetryLocation) }) { Text(stringResource(Res.string.action_relocate)) }
+                TextButton(onClick = model.onRelocate) { Text(stringResource(Res.string.action_relocate)) }
             }
         }
         else -> items(
-            items = state.nearbyCards,
+            items = model.stops,
             key = { it.key },
             span = { GridItemSpan(maxLineSpan) },
             contentType = { "nearby_stop" },
         ) { stop ->
-            style.Render(bento = {
+            if (isBento) {
                 DashboardNearbyStop(
                     stop = stop,
-                    onEvent = onEvent,
                     colors = colors,
                     cardShape = cardShape,
                     modifier = trackrAnimateItemPlacement(),
                     wideText = wideText,
                     originRegistry = originRegistry,
                 )
-            }, classic = {
+            } else {
                 Box(trackrAnimateItemPlacement()) {
                     NearbyStopCard(
                         stop = stop,
                         originRegistry = originRegistry,
-                        onOpenStop = { onEvent(BusHomeEvent.OpenStop(stop.open)) },
-                        onOpenLine = { line, sharedKey -> onEvent(BusHomeEvent.OpenLine(line.open, sharedKey)) }
                     )
                 }
-            })
+            }
         }
     }
 }
 
 @Composable
 private fun NearbyStopCard(
-    stop: NearbyStopUi,
+    stop: NearbyStopModel,
     originRegistry: SharedOriginRegistry? = null,
-    onOpenStop: () -> Unit,
-    onOpenLine: (NearbyLineUi, TrackrSharedKey.LineBadge?) -> Unit
 ) {
     val dimens = TrackrTheme.dimens
     val horizontalInset = dimens.cardPadding
@@ -154,7 +150,7 @@ private fun NearbyStopCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenStop)
+                    .clickable(onClick = stop.onOpenStop)
                     .padding(
                         start = horizontalInset,
                         end = dimens.spaceS,
@@ -177,17 +173,15 @@ private fun NearbyStopCard(
                 }
                 Icon(
                     imageVector = vectorResource(Res.drawable.ic_chevron_right),
-                    contentDescription = stringResource(BusRes.string.bus_nearby_stop_detail),
+                    contentDescription = stop.stopDetailLabel,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (stop.lines.isNotEmpty()) {
                 stop.lines.forEach { line ->
                     NearbyLineRow(
-                        stopKey = stop.key,
                         line = line,
                         originRegistry = originRegistry,
-                        onClick = { sharedKey -> onOpenLine(line, sharedKey) }
                     )
                 }
                 Spacer(modifier = Modifier.padding(bottom = dimens.spaceXs))
@@ -199,25 +193,14 @@ private fun NearbyStopCard(
 /** 到站时间独占一行，避免长线路名或方向挤掉时间单位。 */
 @Composable
 private fun NearbyLineRow(
-    stopKey: String,
-    line: NearbyLineUi,
+    line: NearbyLineModel,
     originRegistry: SharedOriginRegistry? = null,
-    onClick: (TrackrSharedKey.LineBadge?) -> Unit,
 ) {
     val dimens = TrackrTheme.dimens
-    val sharedKey = line.open.lineId.takeIf { originRegistry?.denseListsEnabled == true && it.isNotBlank() }?.let { lineId ->
-        TrackrSharedKey.LineBadge(
-            origin = SharedOrigin.HomeNearby,
-            cityId = line.open.cityId,
-            lineId = lineId,
-            stopId = line.open.stopId,
-            instanceKey = "${stopKey}:$lineId",
-        )
-    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick(sharedKey) }
+            .clickable(onClick = line.onClick)
             .padding(horizontal = dimens.cardPadding, vertical = dimens.spaceS)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -226,7 +209,7 @@ private fun NearbyLineRow(
                 modifier = Modifier
                     .widthIn(max = 200.dp)
                     .trackrLineOriginSharedBounds(
-                        key = sharedKey,
+                        key = line.sharedKey,
                         originRegistry = originRegistry,
                         clipShape = MaterialTheme.shapes.small,
                     ),

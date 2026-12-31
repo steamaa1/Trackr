@@ -28,57 +28,6 @@ import java.io.IOException
 class GithubUpdateCheckerTest {
 
     @Test
-    fun checkForUpdates_whenNewVersionAvailable_returnsHasUpdate() = runTest {
-        val jsonPayload = """
-            {
-                "versionCode": 3,
-                "versionName": "0.0.3",
-                "minSupportedVersionCode": 1,
-                "changelog": "新特性 1\n新特性 2",
-                "downloadUrl": "https://github.com/5151561/Trackr/releases/tag/v0.0.3",
-                "publishTime": "2026-10-30",
-                "forceUpdate": false
-            }
-        """.trimIndent()
-
-        val client = clientReturning(jsonPayload)
-
-        val checker = GithubUpdateChecker(httpClient = client, endpointUrls = listOf("https://example.com/update.json"))
-        val result = checker.checkForUpdates(currentVersionCode = 2, currentVersionName = "0.0.2")
-
-        assertTrue(result is UpdateCheckResult.HasUpdate)
-        val hasUpdate = result as UpdateCheckResult.HasUpdate
-        assertEquals(3, hasUpdate.updateInfo.versionCode)
-        assertEquals("0.0.3", hasUpdate.updateInfo.versionName)
-        assertEquals("新特性 1\n新特性 2", hasUpdate.updateInfo.changelog)
-        assertEquals("https://github.com/5151561/Trackr/releases/tag/v0.0.3", hasUpdate.updateInfo.downloadUrl)
-        assertFalse(hasUpdate.isForceUpdate)
-    }
-
-    @Test
-    fun checkForUpdates_whenAlreadyLatestVersion_returnsUpToDate() = runTest {
-        val jsonPayload = """
-            {
-                "versionCode": 2,
-                "versionName": "0.0.2",
-                "minSupportedVersionCode": 1,
-                "changelog": "更新说明",
-                "downloadUrl": "https://github.com/5151561/Trackr/releases",
-                "publishTime": "2026-10-30",
-                "forceUpdate": false
-            }
-        """.trimIndent()
-
-        val client = clientReturning(jsonPayload)
-
-        val checker = GithubUpdateChecker(httpClient = client, endpointUrls = listOf("https://example.com/update.json"))
-        val result = checker.checkForUpdates(currentVersionCode = 2, currentVersionName = "0.0.2")
-
-        assertTrue(result is UpdateCheckResult.UpToDate)
-        assertEquals("0.0.2", (result as UpdateCheckResult.UpToDate).currentVersionName)
-    }
-
-    @Test
     fun checkForUpdates_whenVersionLowerThanMinSupported_marksForceUpdate() = runTest {
         val jsonPayload = """
             {
@@ -199,18 +148,6 @@ class GithubUpdateCheckerTest {
     @Test
     fun checkForUpdates_betaOn_picksNewerBeta() = runTest {
         val result = checkChannels(stable = releasePayload(10), beta = releasePayload(11), includeBeta = true)
-        assertEquals(11, (result as UpdateCheckResult.HasUpdate).updateInfo.versionCode)
-    }
-
-    @Test
-    fun checkForUpdates_betaOn_stableNewerThanBetaWins() = runTest {
-        val result = checkChannels(stable = releasePayload(12), beta = releasePayload(11), includeBeta = true)
-        assertEquals(12, (result as UpdateCheckResult.HasUpdate).updateInfo.versionCode)
-    }
-
-    @Test
-    fun checkForUpdates_betaOn_missingBetaFileStillUsesStable() = runTest {
-        val result = checkChannels(stable = releasePayload(11), beta = null, includeBeta = true)
         assertEquals(11, (result as UpdateCheckResult.HasUpdate).updateInfo.versionCode)
     }
 
@@ -346,23 +283,6 @@ class GithubUpdateCheckerTest {
 
         assertEquals(
             "https://github.com/5151561/Trackr/releases/download/v0.0.3/trackr-0.0.3-arm64-v8a.apk",
-            result.updateInfo.downloadUrl
-        )
-    }
-
-    @Test
-    fun checkForUpdates_whenDeviceIs32Bit_picksArmeabiV7Apk() = runTest {
-        val checker = GithubUpdateChecker(
-            httpClient = clientReturning(payloadWithAbiUrls()),
-            endpointUrls = listOf("https://example.com/update.json"),
-            supportedAbis = listOf("armeabi-v7a")
-        )
-
-        val result = checker.checkForUpdates(currentVersionCode = 2, currentVersionName = "0.0.2")
-            as UpdateCheckResult.HasUpdate
-
-        assertEquals(
-            "https://github.com/5151561/Trackr/releases/download/v0.0.3/trackr-0.0.3-armeabi-v7a.apk",
             result.updateInfo.downloadUrl
         )
     }

@@ -10,9 +10,11 @@ import android.os.Build
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
+import com.trackr.core.data.repository.RealtimeRepository
 import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.data.repository.WatchTogetherPoller
 import com.trackr.core.domain.arrival.ArrivalRules
+import com.trackr.core.domain.coroutines.suspendRunCatching
 import com.trackr.core.domain.platform.ReminderAlarms
 import com.trackr.core.domain.platform.TrackingController
 import com.trackr.core.domain.tracking.ScheduledReminderEndTime
@@ -28,7 +30,6 @@ import com.trackr.core.model.TransitGroup
 import com.trackr.core.navigation.deeplink.DeepLinkUris
 import com.trackr.data.repository.IRouteGroupRepository
 import com.trackr.data.repository.IScheduledReminderRepository
-import com.trackr.data.repository.ITransitRepository
 import com.trackr.deeplink.DeepLinkIntents
 import com.trackr.di.AppScopeQualifier
 import kotlinx.coroutines.CoroutineScope
@@ -45,7 +46,7 @@ import org.koin.core.component.inject
  */
 class ScheduledReminderReceiver : BroadcastReceiver(), KoinComponent {
 
-    private val repository: ITransitRepository by inject()
+    private val realtime: RealtimeRepository by inject()
     private val reminderRepository: IScheduledReminderRepository by inject()
     private val groupRepository: IRouteGroupRepository by inject()
     private val settings: SettingsRepository by inject()
@@ -68,7 +69,7 @@ class ScheduledReminderReceiver : BroadcastReceiver(), KoinComponent {
         }
 
         val pendingResult = goAsync()
-        // 应用级作用域（原来每次新建 CoroutineScope），仍在 IO 线程执行
+        // 使用应用级作用域在 IO 线程执行
         appScope.launch(Dispatchers.IO) {
             try {
                 handleReminderTrigger(context, reminderId)
@@ -85,20 +86,29 @@ class ScheduledReminderReceiver : BroadcastReceiver(), KoinComponent {
         val reminder = reminderRepository.getReminderById(reminderId) ?: return
         if (!reminder.enabled) return
 
-        // 1. 处理下一次调度
+        // 1. 路线 / 一起等定时提醒：先查找对应路线（已被删除时不再续排，改为禁用并取消闹钟）
+        val routeGroup = if (reminder.isRouteReminder) {
+            val group = groupRepository.getGroupById(reminder.routeGroupId!!)
+            if (group == null) {
+                suspendRunCatching { reminderRepository.toggleReminder(reminder.id, false) }
+                    .onFailure {
+                        Log.w(TAG, "Failed to disable orphaned route reminder ${reminder.id}", it)
+                        reminderScheduler.cancel(reminder.id)
+                    }
+                return
+            }
+            group
+        } else {
+            null
+        }
+
+        // 2. 处理下一次调度
         if (reminder.isOneTime) {
             // 一次性提醒触发后置为未启用
             reminderRepository.toggleReminder(reminder.id, false)
         } else {
             // 周期性提醒重新安排下一个周期
             reminderScheduler.schedule(reminder)
-        }
-
-        // 2. 路线 / 一起等定时提醒：先查找对应路线（已被删除时静默跳过）
-        val routeGroup = if (reminder.isRouteReminder) {
-            groupRepository.getGroupById(reminder.routeGroupId!!) ?: return
-        } else {
-            null
         }
 
         // 3. 如果配置了到点自动追踪，仅在精确闹钟（享有后台启动前台服务豁免）触发时直接拉起前台服务；
@@ -143,7 +153,7 @@ class ScheduledReminderReceiver : BroadcastReceiver(), KoinComponent {
         )
 
         val detailResult = withTimeoutOrNull(8_000L) {
-            repository.getLineDetail(
+            realtime.getLineDetail(
                 city = city,
                 lineId = reminder.lineId,
                 targetOrder = reminder.targetOrder,
@@ -209,7 +219,7 @@ class ScheduledReminderReceiver : BroadcastReceiver(), KoinComponent {
                 mygolbsCityCode = watchTarget.mygolbsCityCode.ifBlank { null }
             )
             val poll = withTimeoutOrNull(8_000L) {
-                WatchTogetherPoller(repository).poll(watchTarget, WatchPollPlan.Stop(watchTarget.lines), city).getOrNull()
+                WatchTogetherPoller(realtime).poll(watchTarget, WatchPollPlan.Stop(watchTarget.lines), city).getOrNull()
             }
             val lineNames = watchTarget.lines.joinToString("、") { it.lineName }
             if (poll != null) {

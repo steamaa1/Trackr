@@ -33,7 +33,7 @@ import org.robolectric.annotation.Config
 
 /**
  * 切换界面模式时的导航（切换模式直接回首页）：不论停在哪一页，新模式的栈都是 `[首页]`；
- * 切回标准版时 3 条页签栈都在各自根页、当前页签是首页。旧模式的页面 ViewModel 跟着清掉。
+ * 切回标准版时 4 条页签栈都在各自根页、当前页签是首页。旧模式的页面 ViewModel 跟着清掉。
  * 走的是 [TrackrRoot] 用的同一个 [UiModeNavHost]，两边放真实的导航状态，页面内容省掉。
  */
 @RunWith(AndroidJUnit4::class)
@@ -125,16 +125,6 @@ class UiModeSwitchNavigationTest {
         "我的 · 数据源" to { selectTab(ScreenKey.More); open(ScreenKey.DataSource) },
     )
 
-    private val elderPlaces: List<Pair<String, ElderNavigator.() -> Unit>> = listOf(
-        "首页" to {},
-        "搜索 · 线路" to { open(ScreenKey.Search); open(line49) },
-        "站点页 + 上了哪辆弹层" to { open(stop); open(ScreenKey.ChooseBoardedBus("s1")) },
-        "路线详情" to { open(ScreenKey.RouteDetail("g1")) },
-        "设置 · 关于" to { open(ScreenKey.More); open(ScreenKey.About) },
-        "设置 · 高德 Key" to { open(ScreenKey.More); open(ScreenKey.AmapKey) },
-        "设置 · 导入数据源规则" to { open(ScreenKey.More); open(ScreenKey.DataSource); open(ScreenKey.DataSourceImport) },
-    )
-
     @Test
     fun standardAnyPage_toElder_stackIsHome_andBackToStandardAllTabsAtRoot() {
         setContent()
@@ -147,23 +137,6 @@ class UiModeSwitchNavigationTest {
 
             switchTo(UiMode.Standard)
             assertStandardAtRoots()
-        }
-    }
-
-    @Test
-    fun elderAnyPage_toStandard_homeTabAtRoot_andBackToElderStackIsHome() {
-        mode.value = UiMode.Elder
-        setContent()
-        elderPlaces.forEach { (name, go) ->
-            composeTestRule.runOnIdle { requireNotNull(elderNav).go() }
-            composeTestRule.waitForIdle()
-
-            switchTo(UiMode.Standard)
-            assertStandardAtRoots()
-            assertEquals(listOf<NavKey>(ScreenKey.Home), standard().keysShown())
-
-            switchTo(UiMode.Elder)
-            assertEquals("长辈版「$name」切走再切回来", listOf<NavKey>(ScreenKey.Home), elder().toList())
         }
     }
 

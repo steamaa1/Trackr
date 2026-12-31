@@ -17,8 +17,8 @@ import com.trackr.core.domain.platform.SystemSettingsLauncher
 import com.trackr.core.domain.platform.TrackingController
 import com.trackr.core.domain.platform.TransitCodeLauncher
 import com.trackr.core.model.DataSourceType
-import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteItem
+import com.trackr.core.model.NearbyStop
 import com.trackr.core.model.ProvinceCityCatalog
 import com.trackr.core.model.StandardCityCatalog
 import com.trackr.core.model.TransitCity
@@ -27,10 +27,12 @@ import com.trackr.ui.components.elder.TTS_UNAVAILABLE_MESSAGE
 import com.trackr.ui.util.FixedDelayPollingStrategy
 import com.trackr.ui.util.PollingCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,7 +41,10 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlin.concurrent.Volatile
+import kotlin.time.Clock
 
 /**
  * 公交首页 ViewModel。
@@ -69,10 +74,14 @@ class BusHomeViewModel(
     private val enableAutoPolling: Boolean = true,
     /** 单调时钟（毫秒），用于判断恢复轮询时距上次刷新是否已超过一个周期；测试可替换 */
     private val elapsedRealtimeMillis: () -> Long = { ProcessMonotonicClock.elapsedMillis() },
-    /** 把首页当前坐标发给搜索用（拆分前搜索直接读首页的 currentLat / currentLng）；为 null 时不发 */
+    /** 把首页当前坐标同步给搜索页；为 null 时不发 */
     private val homeCoordinates: HomeCoordinates? = null,
     /** 长辈版卡片上的「读给我听」 */
-    private val announcer: Announcer = NoAnnouncer
+    private val announcer: Announcer = NoAnnouncer,
+    /** 批量发布时读取一次本地时刻，刷新失败时用于标注旧数据。 */
+    private val favoriteUpdateTime: () -> String = {
+        Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).time.toString().take(5)
+    }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BusHomeUiState())
@@ -80,6 +89,46 @@ class BusHomeViewModel(
 
     /** 附近站请求的序号（主线程读写）：每发一次加一，回来时不是最新的那次就丢掉，免得旧结果盖掉新结果 */
     private var nearbySeq = 0
+    private var refreshSeq = 0
+    private var favoritesSeq = 0
+    private var citiesSeq = 0
+    private val favoriteBatchLoader = FavoriteRealtimeBatchLoader(
+        favorites = favorites,
+        realtime = realtime,
+        favoriteUpdateTime = favoriteUpdateTime,
+        onPublish = { updates ->
+            edit { state ->
+                state.copy(
+                    favoritesRealtime = state.favoritesRealtime + updates,
+                    favoriteFailures = state.favoriteFailures - updates.keys
+                )
+            }
+        },
+        onComplete = { updates, liveExpected, failures ->
+            edit { state ->
+                state.copy(
+                    favoritesRealtime = (state.favoritesRealtime + updates).filterKeys { it in liveExpected },
+                    favoriteFailures = failures
+                )
+            }
+        }
+    )
+
+    /** 切换查询上下文后，旧批次无权再结束新加载，也不能把旧坐标或回退站点写回来。 */
+    private fun invalidateRefresh(sourceChanged: Boolean = false) {
+        nearbySeq++
+        refreshSeq++
+        favoritesSeq++
+        if (sourceChanged) favoriteBatchLoader.clearHistory()
+        edit {
+            it.copy(
+                isRefreshing = false, isLocating = false, isLoadingNearby = false,
+                nearbyError = null, nearbyStops = emptyList(),
+                favoritesRealtime = if (sourceChanged) emptyMap() else it.favoritesRealtime,
+                favoriteFailures = if (sourceChanged) emptyMap() else it.favoriteFailures
+            )
+        }
+    }
 
     /** 改状态都走这里：数据改完立刻重算 UI 模型（没变的行沿用旧实例） */
     private inline fun edit(crossinline transform: (BusHomeUiState) -> BusHomeUiState) {
@@ -114,32 +163,26 @@ class BusHomeViewModel(
         if (isRealtimePollInFlight || state.isRefreshing || state.isLoadingNearby || state.isLocating) return
         isRealtimePollInFlight = true
         try {
-            val (nearbyResult, favResult) = coroutineScope {
-                val nearbyTask = async {
-                    realtime.getNearbyStops(
-                        state.currentCity,
-                        state.currentLat,
-                        state.currentLng,
-                        limit = NEARBY_STOPS_LIMIT
+            val seq = ++nearbySeq
+            coroutineScope {
+                launchFavoriteBatch()
+                val result = realtime.getNearbyStops(
+                    state.currentCity, state.currentLat, state.currentLng, limit = NEARBY_STOPS_LIMIT
+                )
+                if (!isActive || seq != nearbySeq) return@coroutineScope
+                edit {
+                    val stops = result.getOrNull() ?: it.nearbyStops
+                    it.copy(
+                        nearbyStops = stops,
+                        nearbyError = when {
+                            result.isSuccess -> null
+                            stops.isEmpty() -> formatNearbyError(result.exceptionOrNull())
+                            else -> it.nearbyError
+                        }
                     )
                 }
-                val favTask = async { realtime.refreshFavoritesRealtime() }
-                nearbyTask.await() to favTask.await()
             }
-            edit {
-                val nextStops = nearbyResult.getOrNull() ?: it.nearbyStops
-                val nextError = when {
-                    nearbyResult.isSuccess -> null
-                    nextStops.isEmpty() -> formatNearbyError(nearbyResult.exceptionOrNull())
-                    else -> it.nearbyError
-                }
-                it.copy(
-                    nearbyStops = nextStops,
-                    nearbyError = nextError,
-                    favoritesRealtime = favResult.getOrNull() ?: it.favoritesRealtime
-                )
-            }
-            lastRealtimeRefreshAtMs = elapsedRealtimeMillis()
+            if (seq == nearbySeq) lastRealtimeRefreshAtMs = elapsedRealtimeMillis()
         } finally {
             isRealtimePollInFlight = false
         }
@@ -193,11 +236,7 @@ class BusHomeViewModel(
 
         // 首次启动拉一次「本城全部线路」：数据源声明支持列全部时才有，
         // 不支持时返回空表，首页自然不显示这块
-        viewModelScope.launch {
-            settings.engineMode.collect {
-                loadCityLines(settings.selectedCity.value)
-            }
-        }
+        loadCityLines(settings.selectedCity.value)
 
         // 收藏的车（小组件 / 快捷方式的同步在应用级收集器里做，这里只显示）
         viewModelScope.launch {
@@ -206,7 +245,7 @@ class BusHomeViewModel(
             }
         }
 
-        // 收藏合一列表（车和路线排在一起）
+        // 收藏合一列表（车、站、路线排在一起）
         viewModelScope.launch {
             favorites.favoriteItems.collect { items ->
                 edit { it.copy(favoriteItems = items) }
@@ -252,11 +291,12 @@ class BusHomeViewModel(
         }
 
         // 用户在「我的 → 数据源」里改了接入配置：重拉城市、附近站和收藏实时。跳过初值（启动时上面已经拉过）
+        var lastSource = settings.customSource.value
         viewModelScope.launch {
-            var lastSource = settings.customSource.value
             settings.customSource.collect { source ->
                 if (source == lastSource) return@collect
                 lastSource = source
+                invalidateRefresh(sourceChanged = true)
                 loadSupportedCities(forceRefresh = true)
                 loadCityLines(settings.selectedCity.value)
                 val state = _uiState.value
@@ -329,8 +369,11 @@ class BusHomeViewModel(
     private fun fallbackCities(): List<TransitCity> = StandardCityCatalog.fallbackCities()
 
     private fun loadSupportedCities(forceRefresh: Boolean = false) {
+        val seq = ++citiesSeq
         viewModelScope.launch {
+            if (seq != citiesSeq) return@launch
             val result = realtime.getSupportedCities(forceRefresh)
+            if (seq != citiesSeq) return@launch
             val list = result.getOrNull()
             if (!list.isNullOrEmpty()) {
                 edit { it.copy(cities = list) }
@@ -361,17 +404,7 @@ class BusHomeViewModel(
         refresh()
     }
 
-    /**
-     * [locationRepository.bestFix] 没给定位时，分清是哪一层的锅（提示文案和按钮都为它服务）。
-     *
-     * 顺序不能反：没授权时说「手机定位服务未开启」是误导（用户第一件事该是授权）；
-     * 两层都正常时才是「这一轮没取到」。
-     */
-    private fun diagnoseLocationIssue(): LocationIssue = when {
-        !locationRepository.hasPermission() -> LocationIssue.PermissionMissing
-        !locationRepository.isSystemLocationEnabled() -> LocationIssue.ServiceDisabled
-        else -> LocationIssue.Unavailable
-    }
+    private fun diagnoseLocationIssue(): LocationIssue = diagnoseLocationIssue(locationRepository)
 
     private fun loadNearbyStops(
         lat: Double,
@@ -379,8 +412,9 @@ class BusHomeViewModel(
         cityOverride: TransitCity? = null,
         showLoading: Boolean = true
     ) {
+        val seq = ++nearbySeq
         viewModelScope.launch {
-            val seq = ++nearbySeq
+            if (seq != nearbySeq) return@launch
             if (showLoading) {
                 edit { it.copy(isLoadingNearby = true, nearbyError = null) }
             }
@@ -404,14 +438,17 @@ class BusHomeViewModel(
     }
 
     private fun refreshFavoritesRealtime() {
-        viewModelScope.launch {
-            val result = realtime.refreshFavoritesRealtime { key, stop ->
-                edit { it.copy(favoritesRealtime = it.favoritesRealtime + (key to stop)) }
-            }
-            val map = result.getOrNull().orEmpty()
-            if (map.isNotEmpty()) {
-                edit { it.copy(favoritesRealtime = map) }
-            }
+        viewModelScope.launchFavoriteBatch()
+    }
+
+    /** 仓库只回调成功项。首条立即显示，其余短时间内一起到达的结果合并发布，结束时才判缺项失败。 */
+    private fun CoroutineScope.launchFavoriteBatch(): Job {
+        // 在排队前领取序号，否则旧任务延迟启动时会抢占新任务。
+        val seq = ++favoritesSeq
+        val source = settings.customSource.value
+        return launch {
+            if (seq != favoritesSeq || source != settings.customSource.value) return@launch
+            favoriteBatchLoader.load { seq == favoritesSeq && source == settings.customSource.value }
         }
     }
 
@@ -423,24 +460,20 @@ class BusHomeViewModel(
      * 从未存过城市（首次安装）时，即使传 false 也会切到定位城市。
      */
     fun refresh(switchCity: Boolean = false) {
+        val refreshId = ++refreshSeq
         viewModelScope.launch {
+            if (refreshId != refreshSeq) return@launch
             edit { it.copy(isRefreshing = true, isLocating = true, locationIssue = null) }
-
-            val favJob = launch {
-                val favResult = realtime.refreshFavoritesRealtime { key, stop ->
-                    edit { it.copy(favoritesRealtime = it.favoritesRealtime + (key to stop)) }
-                }
-                favResult.getOrNull()?.let { map ->
-                    edit { it.copy(favoritesRealtime = map) }
-                }
-            }
+            val favJob = launchFavoriteBatch()
 
             // 不切城市时附近站只看已选城市，和逆地理无关；要切城市就得先等定位和逆地理定下城市
             val keepCity = !switchCity && settings.hasSavedCity.value
 
             val gpsLocation = locationRepository.bestFix(forceFresh = true)
+            if (refreshId != refreshSeq) return@launch
 
-            val nearbyJob = launch {
+            val nearbyJob = launch nearby@{
+                if (refreshId != refreshSeq) return@nearby
                 var resolveJob: Deferred<TransitCity?>? = null
                 val (lat, lng, targetCity) = if (gpsLocation != null) {
                     val lat = gpsLocation.lat
@@ -461,15 +494,17 @@ class BusHomeViewModel(
                         }
                         resolveJob = async {
                             resolveCityOrNull(lat, lng)?.also { resolved ->
-                                edit { it.copy(locatedCity = resolved) }
+                                if (refreshId == refreshSeq) edit { it.copy(locatedCity = resolved) }
                             }
                         }
                         // 等 GPS 的这几秒里用户可能换了城市：以现在的为准
                         Triple(lat, lng, settings.selectedCity.value)
                     } else {
                         val resolvedCity = resolveCityOrNull(lat, lng)
+                        if (refreshId != refreshSeq) return@nearby
                         if (resolvedCity != null) {
                             settings.selectCity(resolvedCity)
+                            if (refreshId != refreshSeq) return@nearby
                             edit {
                                 it.copy(
                                     currentCity = resolvedCity,
@@ -502,10 +537,9 @@ class BusHomeViewModel(
                         }
                     }
                 } else {
-                    val currentCity = _uiState.value.currentCity
                     val state = _uiState.value
-                    val lat = if (state.currentLat > 0.0) state.currentLat else ProvinceCityCatalog.getCityCenterCoordinates(currentCity.cityName).first
-                    val lng = if (state.currentLng > 0.0) state.currentLng else ProvinceCityCatalog.getCityCenterCoordinates(currentCity.cityName).second
+                    val currentCity = state.currentCity
+                    val (lat, lng) = resolveLocationFallbackCoords(state)
                     edit {
                         it.copy(
                             currentLat = lat,
@@ -519,16 +553,19 @@ class BusHomeViewModel(
 
                 val seq = ++nearbySeq
                 val firstResult = realtime.getNearbyStops(targetCity, lat, lng, limit = NEARBY_STOPS_LIMIT)
+                if (seq != nearbySeq || refreshId != refreshSeq) return@nearby
                 var lastResult = firstResult
                 var stops = firstResult.getOrNull().orEmpty()
 
                 // 人不在已选城市（如出差在外）时，GPS 坐标查不到该城市的站点：改用已选城市中心点再查一次
                 if (stops.isEmpty() && gpsLocation != null) {
                     resolveJob?.await()
+                    if (seq != nearbySeq || refreshId != refreshSeq) return@nearby
                     if (!targetCity.matchesCity(_uiState.value.locatedCity)) {
                         val center = ProvinceCityCatalog.findCityCenterCoordinates(targetCity.cityName)
                         if (center != null) {
                             val fallbackResult = realtime.getNearbyStops(targetCity, center.first, center.second, limit = NEARBY_STOPS_LIMIT)
+                            if (seq != nearbySeq || refreshId != refreshSeq) return@nearby
                             lastResult = fallbackResult
                             stops = fallbackResult.getOrNull().orEmpty()
                             edit { it.copy(currentLat = center.first, currentLng = center.second) }
@@ -537,7 +574,7 @@ class BusHomeViewModel(
                 }
 
                 // 期间用户换了城市（换城市会另查一次附近站）：这份不要了
-                if (seq != nearbySeq) return@launch
+                if (seq != nearbySeq || refreshId != refreshSeq) return@nearby
                 val errorText = if (lastResult.isFailure && stops.isEmpty()) {
                     formatNearbyError(lastResult.exceptionOrNull())
                 } else {
@@ -558,14 +595,10 @@ class BusHomeViewModel(
 
             favJob.join()
             nearbyJob.join()
+            if (refreshId != refreshSeq) return@launch
             edit { it.copy(isRefreshing = false, isLocating = false, isLoadingNearby = false) }
             lastRealtimeRefreshAtMs = elapsedRealtimeMillis()
         }
-    }
-
-    private fun formatNearbyError(error: Throwable?): String {
-        val detail = error?.message?.trim().orEmpty()
-        return if (detail.isNotEmpty()) "附近站加载失败：$detail" else NEARBY_FAILED
     }
 
     private suspend fun resolveCityOrNull(lat: Double, lng: Double): TransitCity? = try {
@@ -635,38 +668,11 @@ class BusHomeViewModel(
         val generation = ++cityLinesGeneration
         viewModelScope.launch {
             edit { it.copy(isLoadingCityLines = true) }
-            // 一条线路一行；正反方向都有的提示「⇄」，进详情可以换向。
-            // 有线路号（1路、2路…）的按号码升序排在前面，没编号的按名字排在后面。
-            val lines = realtime.listAllLines(city).getOrNull().orEmpty()
-                .sortedWith(compareBy({ routeNumberOrderOf(it.name) }, { it.name }))
-            val ui = lines.mapNotNull { summary ->
-                val direction = summary.primaryDirection ?: return@mapNotNull null
-                CityLineUi(
-                    key = summary.name,
-                    lineName = summary.name,
-                    startStop = direction.startStop,
-                    endStop = direction.endStop,
-                    isBidirectional = summary.directions.size > 1,
-                    open = LineTarget(
-                        cityId = city.cityId,
-                        lineId = direction.lineId,
-                        targetOrder = 1,
-                        stopId = "",
-                        source = direction.source,
-                        lineName = summary.name
-                    )
-                )
-            }
+            val ui = mapCityLines(city, realtime.listAllLines(city).getOrNull().orEmpty())
             // 已有更新的一次加载（又切了城市 / 数据源）：这份结果过期，丢弃，避免旧城市的线路盖掉新城市
             if (generation != cityLinesGeneration) return@launch
             edit { it.copy(cityLines = ui, isLoadingCityLines = false) }
         }
-    }
-
-    /** 线路名开头的「1路」「10路」取出数字用于排序；没编号的排到最后 */
-    private fun routeNumberOrderOf(lineName: String): Int {
-        val match = ROUTE_NUMBER_PREFIX_REGEX.find(lineName.trim()) ?: return Int.MAX_VALUE
-        return match.groupValues[1].toIntOrNull() ?: Int.MAX_VALUE
     }
 
     /** 探测当前省里哪些城市数据源不可达（结果只用于在选择器里标「离线」） */
@@ -691,6 +697,7 @@ class BusHomeViewModel(
 
     fun selectCity(city: TransitCity) {
         viewModelScope.launch {
+            invalidateRefresh()
             val state = _uiState.value
             val isLocated = city.matchesCity(state.locatedCity)
             val coords = if (isLocated) {
@@ -703,19 +710,17 @@ class BusHomeViewModel(
             edit {
                 it.copy(
                     currentCity = city,
-                    recentCities = (listOf(it.currentCity) + it.recentCities)
-                        .filterNot { previous -> previous.matchesCity(city) || previous.cityName.isBlank() }
-                        .distinctBy { previous -> previous.uniqueKey }.take(5),
-                    selectedProvince = city.province.ifBlank {
-                        ProvinceCityCatalog.inferProvince(city.cityName, city.mygolbsCityCode)
-                    },
+                    recentCities = updatedRecentCities(it.currentCity, it.recentCities, city),
+                    selectedProvince = provinceOf(city),
                     isCityPickerOpen = false,
                     citySearchQuery = "",
                     currentLat = coords.first,
                     currentLng = coords.second
                 )
             }
+            val selection = refreshSeq
             settings.selectCity(city)
+            if (selection != refreshSeq) return@launch
             // 显式按新城市重拉「本城全部线路」：selectedCity 收集器会因 currentCity 已先行更新而跳过，
             // 数据源没变时引擎收集器也不触发，不主动拉就会一直显示上一个城市的线路
             loadCityLines(city)
@@ -747,7 +752,7 @@ class BusHomeViewModel(
         }
     }
 
-    /** 点「乘车码」：选了平台就直接打开；「每次询问」才弹选择（v3，不藏在长按里） */
+    /** 点「乘车码」：选了平台就直接打开；「每次询问」才弹选择 */
     fun onTransitCodeClicked() {
         when (val provider = settings.preferredTransitCodeProvider.value) {
             TransitCodeProvider.ASK_ALWAYS -> edit { it.copy(isTransitCodeSheetOpen = true) }
@@ -789,9 +794,7 @@ class BusHomeViewModel(
     }
 
     companion object {
-        private val ROUTE_NUMBER_PREFIX_REGEX = Regex("^(\\d+)路")
-
-        /** 附近站固定 6 个（v3：删掉「附近站数」设置） */
+        /** 附近站固定数量 */
         const val NEARBY_STOPS_LIMIT = 6
         const val POLLING_INTERVAL_MS = 3_000L
 

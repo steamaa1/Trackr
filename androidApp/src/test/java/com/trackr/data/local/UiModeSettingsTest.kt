@@ -8,13 +8,12 @@ import com.trackr.core.model.ThemeColors
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.trackr.core.data.provider.TransitProviderCoordinator
+import com.trackr.core.data.local.SerialWriter
+import com.trackr.core.data.repository.DefaultSettingsRepository
 import com.trackr.core.database.TrackrDatabase
 import com.trackr.core.datastore.TrackrDataStoreFiles
 import com.trackr.core.model.UiMode
 import com.trackr.core.model.ThemeMode
-import com.trackr.data.repository.RouteGroupRepository
-import com.trackr.data.repository.TransitRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -71,20 +70,8 @@ class UiModeSettingsTest {
 
     private fun open(forceLegacy: Boolean = false) = StorageBackend.open(context, scope, forceLegacy).also { opened += it }
 
-    private fun repo(backend: StorageBackend) = TransitRepository(
-        context, TransitProviderCoordinator(emptyMap()), backend.transitStore,
-        RouteGroupRepository.openFavorites(backend.favoritesStore), scope
-    )
-
-    @Test
-    fun freshInstall_isStandard_andPromptNotDismissed() {
-        val viaNew = repo(open())
-        assertEquals(UiMode.Standard, viaNew.uiMode.value)
-        assertFalse(viaNew.fontScalePromptDismissed.value)
-
-        val viaLegacy = repo(open(forceLegacy = true))
-        assertEquals(UiMode.Standard, viaLegacy.uiMode.value)
-        assertFalse(viaLegacy.fontScalePromptDismissed.value)
+    private fun repo(backend: StorageBackend) = runBlocking {
+        DefaultSettingsRepository.create(backend.transitStore, SerialWriter(scope))
     }
 
     @Test
@@ -104,37 +91,6 @@ class UiModeSettingsTest {
         val viaLegacy = repo(open(forceLegacy = true))
         assertEquals(UiMode.Standard, viaLegacy.uiMode.value)
         assertFalse(viaLegacy.fontScalePromptDismissed.value)
-    }
-
-    @Test
-    fun written_readBackByNewInstance() = runBlocking {
-        val first = repo(open())
-        first.setUiMode(UiMode.Elder)
-        first.dismissFontScalePrompt()
-        first.flushWrites()
-        closeAll()
-
-        val reopened = repo(open())
-        assertEquals(UiMode.Elder, reopened.uiMode.value)
-        assertTrue(reopened.fontScalePromptDismissed.value)
-
-        reopened.setUiMode(UiMode.Standard)
-        reopened.flushWrites()
-        closeAll()
-        assertEquals(UiMode.Standard, repo(open()).uiMode.value)
-    }
-
-    @Test
-    fun legacyStore_writtenReadBack() = runBlocking {
-        val first = repo(open(forceLegacy = true))
-        first.setUiMode(UiMode.Elder)
-        first.dismissFontScalePrompt()
-        first.flushWrites()
-        closeAll()
-
-        val reopened = repo(open(forceLegacy = true))
-        assertEquals(UiMode.Elder, reopened.uiMode.value)
-        assertTrue(reopened.fontScalePromptDismissed.value)
     }
 
     @Test
@@ -166,35 +122,6 @@ class UiModeSettingsTest {
         val seen = repo(back)
         assertEquals(UiMode.Elder, seen.uiMode.value)
         assertTrue(seen.fontScalePromptDismissed.value)
-    }
-
-    @Test
-    fun themeMode_defaultsToSystemInBothStores() {
-        assertEquals(ThemeMode.System, repo(open()).themeMode.value)
-        assertEquals(ThemeMode.System, repo(open(forceLegacy = true)).themeMode.value)
-    }
-
-    @Test
-    fun themeMode_allChoicesSurviveReopeningBothStores() = runBlocking {
-        for (legacy in listOf(false, true)) {
-            for (mode in listOf(ThemeMode.Dark, ThemeMode.Light, ThemeMode.System)) {
-                val first = repo(open(forceLegacy = legacy))
-                first.setThemeMode(mode)
-                assertEquals(mode, first.themeMode.value)
-                first.flushWrites()
-                closeAll()
-                assertEquals(mode, repo(open(forceLegacy = legacy)).themeMode.value)
-                closeAll()
-            }
-        }
-    }
-
-    @Test
-    fun themeMode_unknownValueFallsBackToSystem() {
-        context.getSharedPreferences("trackr_prefs", Context.MODE_PRIVATE).edit()
-            .putString("theme_mode", "unknown").commit()
-        assertEquals(ThemeMode.System, repo(open(forceLegacy = true)).themeMode.value)
-        assertEquals(ThemeMode.System, repo(open()).themeMode.value)
     }
 
     @Test
@@ -255,5 +182,4 @@ class UiModeSettingsTest {
         context.getSharedPreferences("trackr_prefs", Context.MODE_PRIVATE).edit().putString("theme_colors", "{broken").commit()
         assertEquals(ThemeColors(), repo(open(forceLegacy = true)).themeColors.value)
     }
-
 }

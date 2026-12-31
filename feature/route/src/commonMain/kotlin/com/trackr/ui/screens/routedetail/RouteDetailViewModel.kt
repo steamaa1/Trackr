@@ -8,6 +8,7 @@ import com.trackr.core.data.repository.TrackingRepository
 import com.trackr.core.data.route.RouteAlignmentService
 import com.trackr.core.domain.arrival.ArrivalState
 import com.trackr.core.domain.arrival.ArrivalText
+import com.trackr.core.domain.coroutines.suspendRunCatching
 import com.trackr.core.domain.math.CoordTransform
 import com.trackr.core.domain.math.RouteProjectionMath
 import com.trackr.core.domain.platform.TrackingController
@@ -43,15 +44,19 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -156,7 +161,6 @@ class RouteDetailViewModel(
 
     /**
      * 正在追踪、但不在已保存列表里的路线（如规划页"开始追踪"的临时方案）。
-     * 收藏页在列表最上方显示为"临时追踪"卡片。
      */
     val temporaryTrackingGroup: StateFlow<TransitGroup?> = combine(
         trackingRepository.sessions,
@@ -291,6 +295,14 @@ class RouteDetailViewModel(
     private val _trackingMessage = MutableStateFlow<String?>(null)
     val trackingMessage: StateFlow<String?> = _trackingMessage.asStateFlow()
 
+    /** 正在删除中的路线 id 集合，防止同一条路线并发重复删除 */
+    private val _deletingGroupIds = MutableStateFlow<Set<String>>(emptySet())
+    val deletingGroupIds: StateFlow<Set<String>> = _deletingGroupIds.asStateFlow()
+
+    /** 路线删除成功的一次性事件（发出已删除的 groupId），无 replay 避免串到其他详情页 */
+    private val _deletedGroupEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val deletedGroupEvents: SharedFlow<String> = _deletedGroupEvents.asSharedFlow()
+
     fun clearTrackingMessage() {
         _trackingMessage.value = null
     }
@@ -384,7 +396,7 @@ class RouteDetailViewModel(
             }
             alightPickerResolvedCandidate = resolved
 
-            val detail = runCatching {
+            val detail = suspendRunCatching {
                 realtime.getLineDetail(
                     city = city,
                     lineId = resolved.lineId,
@@ -467,8 +479,9 @@ class RouteDetailViewModel(
                 }
             }
             val updatedGroup = group.copy(legs = updatedLegs)
-            groupRepository.updateGroup(updatedGroup)
-            refreshRealtimeEta(groupRepository.groups.value)
+            suspendRunCatching { groupRepository.updateGroup(updatedGroup) }
+                .onSuccess { refreshRealtimeEta(groupRepository.groups.value) }
+                .onFailure { _trackingMessage.value = "下车站保存失败，请重试" }
         }
     }
 
@@ -591,10 +604,23 @@ class RouteDetailViewModel(
     fun addCandidateLinesToLeg(groupId: String, legIndex: Int, candidates: List<CandidateLine>) {
         if (candidates.isEmpty()) return
         viewModelScope.launch(ioDispatcher) {
+            var addedAny = false
+            var failed = false
             for (candidate in candidates) {
-                groupRepository.addCandidateLineToLeg(groupId, legIndex, candidate)
+                suspendRunCatching {
+                    groupRepository.addCandidateLineToLeg(groupId, legIndex, candidate)
+                }.onSuccess {
+                    addedAny = true
+                }.onFailure {
+                    failed = true
+                }
             }
-            refreshRealtimeEta(groupRepository.groups.value)
+            if (addedAny) {
+                refreshRealtimeEta(groupRepository.groups.value)
+            }
+            if (failed) {
+                _trackingMessage.value = "添加候选线路失败，请重试"
+            }
         }
     }
 
@@ -673,7 +699,7 @@ class RouteDetailViewModel(
         val matched = candidates.map { status ->
             async {
                 val detail = gate.withPermit {
-                    runCatching {
+                    suspendRunCatching {
                         realtime.getLineDetail(
                             city = city,
                             lineId = status.line.lineId,
@@ -743,8 +769,13 @@ class RouteDetailViewModel(
                 matched ?: candidateLine
             } else candidateLine
 
-            groupRepository.addCandidateLineToLeg(groupId, legIndex, alignedLine)
-            refreshRealtimeEta(groupRepository.groups.value)
+            suspendRunCatching {
+                groupRepository.addCandidateLineToLeg(groupId, legIndex, alignedLine)
+            }.onSuccess {
+                refreshRealtimeEta(groupRepository.groups.value)
+            }.onFailure {
+                _trackingMessage.value = "添加候选线路失败，请重试"
+            }
         }
     }
 
@@ -755,7 +786,7 @@ class RouteDetailViewModel(
      * 1. 若候选线路为合成的（lineId 以 line_ 开头 / fromStopOrder>=toStopOrder / fromStopOrder<=0），
      *    先调用 [RouteAlignmentService.findRealtimeLineMatch] 对齐并把结果写回仓库（[IRouteGroupRepository.updateGroup]）；
      *    匹配不到则保持未对齐并通过 [trackingMessage] 提示，不使用假站序启动追踪。
-     * 2. 追踪使用用户在卡片上选中的候选线路（[selectedLineKeys]）。
+     * 2. 追踪使用用户在卡片上选中的候选线路（[selectedLineIdsByLeg]）。
      */
     fun startGroupTracking(group: TransitGroup, startingLegIndex: Int = 0): Job =
         viewModelScope.launch {
@@ -767,9 +798,7 @@ class RouteDetailViewModel(
                     _trackingMessage.value = "【${group.name}】缺少有效候选线路，暂无法开启一起等。"
                     return@launch
                 }
-                if (!trackingController.start(watchTarget)) {
-                    _trackingMessage.value = "没能开始追踪，请再试一次"
-                }
+                startTracking(watchTarget)
                 return@launch
             }
 
@@ -794,7 +823,7 @@ class RouteDetailViewModel(
                 return@launch
             }
 
-            trackingController.start(
+            startTracking(
                 TrackingTarget.Route(
                     group = alignedGroup,
                     startLeg = startingLegIndex,
@@ -803,6 +832,12 @@ class RouteDetailViewModel(
                 )
             )
         }
+
+    private fun startTracking(target: TrackingTarget) {
+        if (!trackingController.start(target)) {
+            _trackingMessage.value = "没能开始追踪，请再试一次"
+        }
+    }
 
     /** 保存路线 / 一起等收藏的定时提醒（issue #79） */
     @OptIn(ExperimentalUuidApi::class)
@@ -883,7 +918,7 @@ class RouteDetailViewModel(
         val aligned = alignment.alignTransitGroupWithRealtimeSource(group)
         val isSaved = groupRepository.groups.value.any { it.id == group.id }
         if (aligned != group && isSaved) {
-            runCatching { groupRepository.updateGroup(aligned) }
+            suspendRunCatching { groupRepository.updateGroup(aligned) }
         }
         return aligned
     }
@@ -937,7 +972,11 @@ class RouteDetailViewModel(
         viewModelScope.launch(ioDispatcher) {
             val group = groupRepository.getGroupById(groupId) ?: return@launch
             if (group.name == trimmed) return@launch
-            groupRepository.updateGroup(group.copy(name = trimmed))
+            suspendRunCatching {
+                groupRepository.updateGroup(group.copy(name = trimmed))
+            }.onFailure {
+                _trackingMessage.value = "保存失败，请重试"
+            }
         }
     }
 
@@ -946,29 +985,53 @@ class RouteDetailViewModel(
         viewModelScope.launch(ioDispatcher) {
             val group = groupRepository.getGroupById(groupId) ?: return@launch
             if (group.customGroupId == favoriteGroupId) return@launch
-            groupRepository.updateGroup(
-                group.copy(
-                    customGroupId = favoriteGroupId,
-                    category = if (favoriteGroupId == null) GroupCategory.CUSTOM else group.category
+            suspendRunCatching {
+                groupRepository.updateGroup(
+                    group.copy(
+                        customGroupId = favoriteGroupId,
+                        category = if (favoriteGroupId == null) GroupCategory.CUSTOM else group.category
+                    )
                 )
-            )
+            }.onFailure {
+                _trackingMessage.value = "分组修改失败，请重试"
+            }
         }
     }
 
     /** 地图临时方案存成收藏（可同时改名字、放到分组） */
     fun saveTemporaryGroup(groupId: String, name: String, favoriteGroupId: String?) {
         viewModelScope.launch(ioDispatcher) {
-            groupRepository.saveOrConvertTemporaryGroup(
-                groupId = groupId,
-                newName = name.trim().ifEmpty { null },
-                customGroupId = favoriteGroupId
-            )
+            suspendRunCatching {
+                groupRepository.saveOrConvertTemporaryGroup(
+                    groupId = groupId,
+                    newName = name.trim().ifEmpty { null },
+                    customGroupId = favoriteGroupId
+                )
+            }.onFailure {
+                _trackingMessage.value = "保存收藏失败，请重试"
+            }
         }
     }
 
     fun deleteGroup(groupId: String) {
+        while (true) {
+            val current = _deletingGroupIds.value
+            if (groupId in current) return
+            if (_deletingGroupIds.compareAndSet(current, current + groupId)) break
+        }
         viewModelScope.launch(ioDispatcher) {
-            groupRepository.deleteGroup(groupId)
+            try {
+                suspendRunCatching {
+                    groupRepository.deleteGroup(groupId)
+                }.onSuccess {
+                    _trackingMessage.value = null
+                    _deletedGroupEvents.emit(groupId)
+                }.onFailure {
+                    _trackingMessage.value = "删除失败，请重试"
+                }
+            } finally {
+                _deletingGroupIds.update { it - groupId }
+            }
         }
     }
 
@@ -980,7 +1043,11 @@ class RouteDetailViewModel(
                 else -> group.customGroupId ?: if (group.category == GroupCategory.COMMUTE) "home" else null
             }
             val reversed = alignment.buildReverseTransitGroup(group, targetGroupId)
-            groupRepository.addGroup(reversed)
+            suspendRunCatching {
+                groupRepository.addGroup(reversed)
+            }.onFailure {
+                _trackingMessage.value = "生成返程失败，请重试"
+            }
         }
     }
 
@@ -1057,7 +1124,7 @@ class RouteDetailViewModel(
                     val city = TransitCity(cityId = query.cityId, cityName = query.cityName)
                     // 只走 realtime 一条路径，限流并发避免请求风暴
                     val detail: BusLineDetail? = gate.withPermit {
-                        runCatching {
+                        suspendRunCatching {
                             realtime.getLineDetail(
                                 city = city,
                                 lineId = query.lineId,

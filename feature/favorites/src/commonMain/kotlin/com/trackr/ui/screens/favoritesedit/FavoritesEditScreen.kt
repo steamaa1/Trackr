@@ -5,12 +5,8 @@ package com.trackr.ui.screens.favoritesedit
 import com.trackr.core.designsystem.component.dashboard.*
 import com.trackr.core.designsystem.theme.groupAccentColor
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -42,44 +37,31 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import com.trackr.core.designsystem.component.TrackrSurfaceCard
+import com.trackr.core.designsystem.component.TrackrTopBar
+import com.trackr.core.designsystem.component.TrackrTopBarAction
+import com.trackr.core.designsystem.component.TrackrTopBarNavigation
 import com.trackr.core.designsystem.resources.Res
 import com.trackr.core.designsystem.resources.action_back
 import com.trackr.core.designsystem.resources.action_cancel
@@ -87,7 +69,6 @@ import com.trackr.core.designsystem.resources.action_delete
 import com.trackr.core.designsystem.resources.action_done
 import com.trackr.core.designsystem.resources.action_save
 import com.trackr.core.designsystem.resources.group_none
-import com.trackr.core.designsystem.resources.ic_back
 import com.trackr.core.designsystem.resources.ic_check
 import com.trackr.core.designsystem.resources.ic_delete
 import com.trackr.core.designsystem.resources.ic_edit
@@ -97,12 +78,9 @@ import com.trackr.core.designsystem.theme.TrackrTheme
 import com.trackr.core.model.FavoriteGroup
 import com.trackr.core.model.FavoriteItem
 import com.trackr.core.model.GroupColor
-import com.trackr.core.model.TransitGroup
-import com.trackr.core.model.displayLineName
 import com.trackr.core.navigation.TrackrNavigator
 import com.trackr.feature.favorites.resources.Res as FavoritesRes
 import com.trackr.feature.favorites.resources.fav_edit_create
-import com.trackr.feature.favorites.resources.fav_edit_delete_favorite
 import com.trackr.feature.favorites.resources.fav_edit_delete_group_body
 import com.trackr.feature.favorites.resources.fav_edit_delete_group_empty
 import com.trackr.feature.favorites.resources.fav_edit_delete_group_title
@@ -111,23 +89,18 @@ import com.trackr.feature.favorites.resources.fav_edit_delete_route_title
 import com.trackr.feature.favorites.resources.fav_edit_delete_this_group
 import com.trackr.feature.favorites.resources.fav_edit_drag
 import com.trackr.feature.favorites.resources.fav_edit_empty
-import com.trackr.feature.favorites.resources.fav_edit_group_actions
 import com.trackr.feature.favorites.resources.fav_edit_group_color
 import com.trackr.feature.favorites.resources.fav_edit_group_dialog_title
 import com.trackr.feature.favorites.resources.fav_edit_group_name
 import com.trackr.feature.favorites.resources.fav_edit_group_name_hint
 import com.trackr.feature.favorites.resources.fav_edit_group_picker_title
 import com.trackr.feature.favorites.resources.fav_edit_new_group
-import com.trackr.feature.favorites.resources.fav_edit_no_routes
-import com.trackr.feature.favorites.resources.fav_edit_route_count
-import com.trackr.feature.favorites.resources.fav_edit_section_favorites
-import com.trackr.feature.favorites.resources.fav_edit_section_groups
 import com.trackr.feature.favorites.resources.fav_edit_title
 import com.trackr.ui.components.arrival.LineBadge
-import kotlinx.coroutines.delay
+import com.trackr.ui.components.message.HostMessage
+import com.trackr.ui.components.message.UserMessageHost
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
-import kotlin.math.roundToInt
 
 /** 编辑收藏页的动作 */
 sealed interface FavoritesEditEvent {
@@ -141,7 +114,7 @@ sealed interface FavoritesEditEvent {
     data class DeleteGroup(val groupId: String) : FavoritesEditEvent
     data class ReorderGroups(val ids: List<String>) : FavoritesEditEvent
 
-    /** 把一条收藏（车或路线）移到 [groupId]；null = 不分组 */
+    /** 把一条收藏（车、站或路线）移到 [groupId]；null = 不分组 */
     data class SetGroup(val key: String, val groupId: String?) : FavoritesEditEvent
 
     /** 删掉一条收藏，[key] 是 [FavoriteItem.key] */
@@ -154,7 +127,7 @@ sealed interface FavoritesEditEvent {
 /**
  * 编辑收藏：分组和收藏都在这一页管，拖动排序、改名、删除、改分组。
  *
- * 收藏区是首页「收藏」的同一份合一列表：车（线路 + 候车站）和路线排在一起，顺序也一致。
+ * 收藏区是首页「收藏」的同一份合一列表：车（线路 + 候车站）、站和路线排在一起，顺序也一致。
  * 删分组时里面的收藏变成「不分组」；点一条收藏改分组。
  */
 @Composable
@@ -162,7 +135,9 @@ fun FavoritesEditScreen(
     items: List<FavoriteItem>,
     favoriteGroups: List<FavoriteGroup>,
     onEvent: (FavoritesEditEvent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    message: HostMessage? = null,
+    onMessageShown: (key: Any) -> Unit = {}
 ) {
     var deleteGroup by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
@@ -170,12 +145,32 @@ fun FavoritesEditScreen(
     var deletingKey by remember { mutableStateOf<String?>(null) }
     var groupingKey by remember { mutableStateOf<String?>(null) }
 
-    val groupNames = remember(favoriteGroups) { favoriteGroups.associate { it.id to it.name } }
     val groupIds = remember(favoriteGroups) { favoriteGroups.map { it.id } }
     val groupById = remember(favoriteGroups) { favoriteGroups.associateBy { it.id } }
-    val itemByKey = remember(items) { items.associateBy { it.key } }
     val itemKeys = remember(items) { items.map { it.key } }
     val itemCountByGroupId = remember(items) { items.groupingBy { it.groupId }.eachCount() }
+
+    val groupsHeader = rememberGroupsHeaderModel(onCreateGroup = { showCreateGroup = true })
+    val favoritesHeader = rememberFavoritesHeaderModel(itemCount = items.size)
+    val groupModels = rememberFavoriteGroupRowModels(
+        groups = favoriteGroups,
+        itemCountByGroupId = itemCountByGroupId,
+        onEditGroup = { group ->
+            deleteGroup = false
+            editingGroup = group
+        },
+        onDeleteGroup = { group ->
+            deleteGroup = true
+            editingGroup = group
+        },
+    )
+    val itemModels = rememberFavoriteItemRowModels(
+        items = items,
+        groupById = groupById,
+        onClickItem = { key -> groupingKey = key },
+        onDeleteItem = { key -> deletingKey = key },
+    )
+    val itemByKey = remember(items) { items.associateBy { it.key } }
 
     // 拖动到屏幕上下边缘时自动翻页（收藏多的时候能一路拖下去）
     val listState = rememberLazyListState()
@@ -183,36 +178,39 @@ fun FavoritesEditScreen(
     // 仅在拖动手势回调中读取，用非可观察引用避免每次布局/滚动触发整页重组
     val viewportRef = remember { MutableRef(Rect.Zero) }
 
-    val favoriteEditor = TrackrTheme.kit.favoriteEditor
+    val isBento = TrackrTheme.componentStyle == com.trackr.core.model.ComponentStyle.Bento
+    val rowSpacing = if (isBento) 10.dp else 16.dp
+    val groupContainer = if (isBento) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow
+    val itemContainer = if (isBento) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = {
+            UserMessageHost(
+                message = message,
+                onResult = { key, _ -> onMessageShown(key) }
+            )
+        },
         topBar = {
-            TrackrTheme.kit.topBar.Render(bento = {
-                DashTop("编辑收藏", "GROUPS · LONG-PRESS TO REORDER", { onEvent(FavoritesEditEvent.Back) }) {
-                    DashIcon(Res.drawable.ic_check, "完成", inverse = true) { onEvent(FavoritesEditEvent.Done) }
-                }
-            }, classic = {
-                TopAppBar(
-                    title = { Text(text = stringResource(FavoritesRes.string.fav_edit_title), fontWeight = FontWeight.Bold) },
-                    navigationIcon = {
-                        IconButton(onClick = { onEvent(FavoritesEditEvent.Back) }) {
-                            Icon(
-                                imageVector = vectorResource(Res.drawable.ic_back),
-                                contentDescription = stringResource(Res.string.action_back)
-                            )
-                        }
-                    },
-                    actions = {
-                        TextButton(onClick = { onEvent(FavoritesEditEvent.Done) }) {
-                            Text(stringResource(Res.string.action_done))
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+            val doneLabel = stringResource(Res.string.action_done)
+            TrackrTopBar(
+                title = stringResource(FavoritesRes.string.fav_edit_title),
+                bentoSubtitle = "GROUPS · LONG-PRESS TO REORDER",
+                navigation = TrackrTopBarNavigation(
+                    contentDescription = stringResource(Res.string.action_back),
+                    onClick = { onEvent(FavoritesEditEvent.Back) },
+                ),
+                actions = listOf(
+                    TrackrTopBarAction(
+                        icon = Res.drawable.ic_check,
+                        contentDescription = doneLabel,
+                        label = doneLabel,
+                        inverse = true,
+                        onClick = { onEvent(FavoritesEditEvent.Done) },
                     )
-                )
-            })
+                ),
+                containerColor = MaterialTheme.colorScheme.surface,
+            )
         }
     ) { innerPadding ->
         LazyColumn(
@@ -227,25 +225,20 @@ fun FavoritesEditScreen(
                 end = 16.dp,
                 bottom = innerPadding.calculateBottomPadding() + 24.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(favoriteEditor.rowSpacing)
+            verticalArrangement = Arrangement.spacedBy(rowSpacing)
         ) {
             item(key = "groups_title") {
-                favoriteEditor.Render(bento = {
-                    DashRow {
-                        InstrumentLabel("GROUPS · 收藏分组", Modifier.weight(1f), size = 11)
-                        DashChip("+ 新建分组", Modifier.testTag("btn_create_favorite_group"), selected = true) {
-                            showCreateGroup = true
-                        }
-                    }
-                }, classic = {
-                    SectionTitle(stringResource(FavoritesRes.string.fav_edit_section_groups))
-                })
+                if (isBento) {
+                    DashboardSectionHeader(groupsHeader)
+                } else {
+                    SectionTitle(groupsHeader.title)
+                }
             }
 
             item(key = "groups_card") {
                 TrackrSurfaceCard(
                     modifier = Modifier.fillMaxWidth(),
-                    containerColor = favoriteEditor.groupContainer,
+                    containerColor = groupContainer,
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     ReorderableColumn(
@@ -254,49 +247,22 @@ fun FavoritesEditScreen(
                         autoScroll = autoScroll,
                         viewportProvider = { viewportRef.value }
                     ) { id, handle, _ ->
-                        val group = groupById[id] ?: return@ReorderableColumn
-                        favoriteEditor.Render(bento = {
-                            DashRow(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 12.dp)) {
-                                Box(handle.width(24.dp).height(44.dp).semantics { contentDescription = "拖动排序" },
-                                    contentAlignment = Alignment.Center) {
-                                    SignalDot(group.color?.let { groupAccentColor(it) } ?: MaterialTheme.colorScheme.onSurface)
-                                }
-                                DashRow(Modifier.weight(1f)) {
-                                    DashTitle(group.name, Modifier.weight(1f, fill = false))
-                                    InstrumentLabel("${itemCountByGroupId[id] ?: 0} ITEMS")
-                                }
-                                DashIcon(Res.drawable.ic_edit, "编辑分组", Modifier.testTag("btn_edit_group_$id"),
-                                    size = 34, color = MaterialTheme.colorScheme.background,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant) {
-                                    deleteGroup = false
-                                    editingGroup = group
-                                }
-                                DashIcon(Res.drawable.ic_delete, "删除分组", Modifier.testTag("btn_delete_group_$id"), size = 34,
-                                    color = MaterialTheme.colorScheme.background, tint = MaterialTheme.colorScheme.onSurfaceVariant) {
-                                    deleteGroup = true
-                                    editingGroup = group
-                                }
-                            }
-                            if (id != groupIds.last()) HorizontalDivider(Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.background)
-                        }, classic = {
-                            GroupRow(
-                                group = group,
-                                count = itemCountByGroupId[group.id] ?: 0,
-                                handle = handle,
-                                onEdit = { editingGroup = group }
-                            )
-                        })
+                        val groupModel = groupModels[id] ?: return@ReorderableColumn
+                        if (isBento) {
+                            DashboardGroupRow(model = groupModel, handle = handle)
+                        } else {
+                            GroupRow(model = groupModel, handle = handle)
+                        }
                     }
 
-                    if (!favoriteEditor.createInHeader && favoriteGroups.isNotEmpty()) {
+                    if (!isBento && favoriteGroups.isNotEmpty()) {
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
                     }
 
-                    if (!favoriteEditor.createInHeader) Row(
+                    if (!isBento) Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showCreateGroup = true }
@@ -322,14 +288,11 @@ fun FavoritesEditScreen(
             }
 
             item(key = "favorites_title") {
-                favoriteEditor.Render(bento = {
-                    DashRow(Modifier.padding(top = 10.dp)) {
-                        InstrumentLabel("ALL ITEMS · 长按拖拽排序", Modifier.weight(1f), size = 11)
-                        InstrumentLabel("${items.size} TOTAL")
-                    }
-                }, classic = {
-                    SectionTitle(stringResource(FavoritesRes.string.fav_edit_section_favorites))
-                })
+                if (isBento) {
+                    DashboardSectionHeader(favoritesHeader, Modifier.padding(top = 10.dp))
+                } else {
+                    SectionTitle(favoritesHeader.title)
+                }
             }
 
             if (items.isEmpty()) {
@@ -345,7 +308,7 @@ fun FavoritesEditScreen(
                 item(key = "favorites_card") {
                     TrackrSurfaceCard(
                         modifier = Modifier.fillMaxWidth(),
-                        containerColor = favoriteEditor.itemContainer,
+                        containerColor = itemContainer,
                         contentPadding = PaddingValues(0.dp)
                     ) {
                         ReorderableColumn(
@@ -354,21 +317,12 @@ fun FavoritesEditScreen(
                             autoScroll = autoScroll,
                             viewportProvider = { viewportRef.value }
                         ) { key, handle, lifted ->
-                            val item = itemByKey[key] ?: return@ReorderableColumn
-                            favoriteEditor.Render(bento = {
-                                DashboardFavoriteRow(
-                                    item, groupById[item.groupId], handle, lifted,
-                                    onClick = { groupingKey = key }, onDelete = { deletingKey = key }
-                                )
-                            }, classic = {
-                                FavoriteRow(
-                                    item = item,
-                                    groupName = groupNames[item.groupId],
-                                    handle = handle,
-                                    onClick = { groupingKey = key },
-                                    onDelete = { deletingKey = key }
-                                )
-                            })
+                            val itemModel = itemModels[key] ?: return@ReorderableColumn
+                            if (isBento) {
+                                DashboardFavoriteRow(model = itemModel, handle = handle, lifted = lifted)
+                            } else {
+                                FavoriteRow(model = itemModel, handle = handle)
+                            }
                         }
                     }
                 }
@@ -423,16 +377,16 @@ fun FavoritesEditScreen(
         )
     }
 
-    val deletingItem = deletingKey?.let(itemByKey::get)
-    if (deletingItem != null) {
+    val deletingModel = deletingKey?.let(itemModels::get)
+    if (deletingModel != null) {
         AlertDialog(
             onDismissRequest = { deletingKey = null },
             title = { Text(stringResource(FavoritesRes.string.fav_edit_delete_route_title)) },
-            text = { Text(stringResource(FavoritesRes.string.fav_edit_delete_route_body, deletingItem.title())) },
+            text = { Text(stringResource(FavoritesRes.string.fav_edit_delete_route_body, deletingModel.classicTitle)) },
             confirmButton = {
                 TextButton(onClick = {
                     deletingKey = null
-                    onEvent(FavoritesEditEvent.DeleteItem(deletingItem.key))
+                    onEvent(FavoritesEditEvent.DeleteItem(deletingModel.key))
                 }) {
                     Text(stringResource(Res.string.action_delete), color = MaterialTheme.colorScheme.error)
                 }
@@ -444,15 +398,26 @@ fun FavoritesEditScreen(
     }
 }
 
-/** 一条收藏在列表里的主文案：车是「科技园站上车」，路线是名字（没名字时用起终点），站是站名 */
-private fun FavoriteItem.title(): String = when (this) {
-    is FavoriteItem.Stop -> "${stop.targetStopName}上车"
-    is FavoriteItem.Route -> route.title()
-    is FavoriteItem.Station -> station.stopName
+@Composable
+private fun DashboardSectionHeader(
+    model: FavoritesEditSectionHeaderModel,
+    modifier: Modifier = Modifier,
+) {
+    DashRow(modifier) {
+        InstrumentLabel(model.bentoLabel, Modifier.weight(1f), size = 11)
+        model.bentoCountText?.let { InstrumentLabel(it) }
+        val actionLabel = model.actionLabel
+        val onAction = model.onAction
+        if (actionLabel != null && onAction != null) {
+            DashChip(
+                actionLabel,
+                model.actionTestTag?.let { Modifier.testTag(it) } ?: Modifier,
+                selected = true,
+                onClick = onAction,
+            )
+        }
+    }
 }
-
-private fun TransitGroup.title(): String =
-    name.trim().ifBlank { "$originStopName → $destinationStopName" }
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -466,11 +431,52 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun GroupRow(
-    group: FavoriteGroup,
-    count: Int,
+private fun DashboardGroupRow(
+    model: FavoriteGroupRowModel,
     handle: Modifier,
-    onEdit: () -> Unit
+) {
+    DashRow(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 12.dp)) {
+        Box(
+            handle.width(24.dp).height(44.dp).semantics { contentDescription = model.dragDescription },
+            contentAlignment = Alignment.Center
+        ) {
+            SignalDot(model.color?.let { groupAccentColor(it) } ?: MaterialTheme.colorScheme.onSurface)
+        }
+        DashRow(Modifier.weight(1f)) {
+            DashTitle(model.name, Modifier.weight(1f, fill = false))
+            InstrumentLabel(model.bentoCountText)
+        }
+        DashIcon(
+            Res.drawable.ic_edit,
+            model.editDescription,
+            Modifier.testTag("btn_edit_group_${model.id}"),
+            size = 34,
+            color = MaterialTheme.colorScheme.background,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            onClick = model.onEdit,
+        )
+        DashIcon(
+            Res.drawable.ic_delete,
+            model.deleteDescription,
+            Modifier.testTag("btn_delete_group_${model.id}"),
+            size = 34,
+            color = MaterialTheme.colorScheme.background,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            onClick = model.onDelete,
+        )
+    }
+    if (!model.isLast) {
+        HorizontalDivider(
+            Modifier.padding(horizontal = 16.dp),
+            color = MaterialTheme.colorScheme.background
+        )
+    }
+}
+
+@Composable
+private fun GroupRow(
+    model: FavoriteGroupRowModel,
+    handle: Modifier,
 ) {
     Row(
         modifier = Modifier
@@ -479,15 +485,15 @@ private fun GroupRow(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        DragHandle(handle)
+        DragHandle(handle, model.dragDescription)
         Spacer(modifier = Modifier.width(8.dp))
-        if (group.color != null) {
-            GroupColorDot(group.color, modifier = Modifier.testTag("group_color_dot_${group.id}"))
+        if (model.color != null) {
+            GroupColorDot(model.color, modifier = Modifier.testTag("group_color_dot_${model.id}"))
             Spacer(modifier = Modifier.width(8.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = group.name,
+                text = model.name,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 // 名字长也不换行：拖动排序按「第一行高度」算，行高得一致
@@ -495,15 +501,15 @@ private fun GroupRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (count == 0) stringResource(FavoritesRes.string.fav_edit_no_routes) else stringResource(FavoritesRes.string.fav_edit_route_count, count),
+                text = model.classicCountText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        IconButton(onClick = onEdit, modifier = Modifier.testTag("btn_edit_group_${group.id}")) {
+        IconButton(onClick = model.onEdit, modifier = Modifier.testTag("btn_edit_group_${model.id}")) {
             Icon(
                 imageVector = vectorResource(Res.drawable.ic_edit),
-                contentDescription = stringResource(FavoritesRes.string.fav_edit_group_actions),
+                contentDescription = model.editDescription,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
@@ -514,33 +520,30 @@ private fun GroupRow(
 /** 一行收藏：把手 | 线路号（车）、路线图标或站图钉 | 主副文案 | 删除 */
 @Composable
 private fun FavoriteRow(
-    item: FavoriteItem,
-    groupName: String?,
+    model: FavoriteItemRowModel,
     handle: Modifier,
-    onClick: () -> Unit,
-    onDelete: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(onClick = model.onClick)
             .heightIn(min = 56.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .testTag("favorite_row_${item.key}"),
+            .testTag("favorite_row_${model.key}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         DragHandle(handle)
         Spacer(modifier = Modifier.width(8.dp))
-        when (item) {
+        when (model.kind) {
             // 老收藏里可能没存到名字：退回线路号，避免只剩一个空徽标（issue #20）
-            is FavoriteItem.Stop -> LineBadge(name = item.stop.displayLineName)
-            is FavoriteItem.Route -> TrackrTheme.icons.Route(
+            FavoriteRowKind.Stop -> LineBadge(name = model.badgeText)
+            FavoriteRowKind.Route -> TrackrTheme.icons.Route(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 size = 20.dp
             )
             // 收藏的站（issue #47）：绿色图钉，和首页一样
-            is FavoriteItem.Station -> Icon(
+            FavoriteRowKind.Station -> Icon(
                 imageVector = vectorResource(Res.drawable.ic_place),
                 contentDescription = null,
                 tint = TrackrTheme.colors.go,
@@ -550,35 +553,24 @@ private fun FavoriteRow(
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = item.title(),
+                text = model.classicTitle,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = buildString {
-                    if (item is FavoriteItem.Route) {
-                        append("${item.route.originStopName} → ${item.route.destinationStopName}")
-                        append(" · ")
-                    }
-                    // 站：默认方向（只有一个站台时没有）
-                    if (item is FavoriteItem.Station && item.station.platformLabel.isNotBlank()) {
-                        append(item.station.platformLabel)
-                        append(" · ")
-                    }
-                    append(groupName ?: stringResource(Res.string.group_none))
-                },
+                text = model.classicSubtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onDelete, modifier = Modifier.testTag("btn_delete_favorite_${item.key}")) {
+        IconButton(onClick = model.onDelete, modifier = Modifier.testTag("btn_delete_favorite_${model.key}")) {
             Icon(
                 imageVector = vectorResource(Res.drawable.ic_delete),
-                contentDescription = stringResource(FavoritesRes.string.fav_edit_delete_favorite),
+                contentDescription = model.deleteDescription,
                 tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
                 modifier = Modifier.size(18.dp)
             )
@@ -588,439 +580,60 @@ private fun FavoriteRow(
 
 @Composable
 private fun DashboardFavoriteRow(
-    item: FavoriteItem, group: FavoriteGroup?, handle: Modifier, lifted: Boolean,
-    onClick: () -> Unit, onDelete: () -> Unit
+    model: FavoriteItemRowModel,
+    handle: Modifier,
+    lifted: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val ink = if (lifted) colors.inverseOnSurface else colors.onSurface
-    val (badge, title, detail) = when (item) {
-        is FavoriteItem.Stop -> Triple(item.stop.displayLineName, item.stop.targetStopName, "→ ${item.stop.endStop}")
-        is FavoriteItem.Station -> Triple("站台", listOf(item.station.stopName, item.station.platformLabel)
-            .filter { it.isNotBlank() }.joinToString(" · "), "整站实时来车")
-        is FavoriteItem.Route -> Triple("路线", item.title(), item.route.legs
-            .mapNotNull { it.primaryLine?.lineName }.joinToString(" › ") +
-            if (item.route.legs.size > 1) " · 换乘 ${item.route.legs.size - 1} 次" else "")
-    }
-    DashRow(Modifier.padding(vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
-        .background(if (lifted) colors.inverseSurface else colors.surfaceContainer)
-        .clickable(onClick = onClick).testTag("favorite_row_${item.key}")
-        .heightIn(min = 66.dp).padding(horizontal = 6.dp), 3) {
+    DashRow(
+        Modifier.padding(vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(if (lifted) colors.inverseSurface else colors.surfaceContainer)
+            .clickable(onClick = model.onClick).testTag("favorite_row_${model.key}")
+            .heightIn(min = 66.dp).padding(horizontal = 6.dp),
+        3
+    ) {
         DragHandle(handle)
         Column(Modifier.weight(1f)) {
             DashRow {
-                DashChip(badge, Modifier.widthIn(max = 86.dp), selected = !lifted && item is FavoriteItem.Stop)
-                DashTitle(title, Modifier.weight(1f), 14, ink)
+                DashChip(model.badgeText, Modifier.widthIn(max = 86.dp), selected = !lifted && model.kind == FavoriteRowKind.Stop)
+                DashTitle(model.bentoTitle, Modifier.weight(1f), 14, ink)
             }
-            InstrumentLabel(detail, Modifier.padding(top = 4.dp), ink.copy(alpha = .65f))
+            InstrumentLabel(model.bentoDetail, Modifier.padding(top = 4.dp), ink.copy(alpha = .65f))
         }
-        DashChip(group?.name ?: "不分组", Modifier.widthIn(max = 78.dp), size = 10,
-            dot = group?.color?.let { groupAccentColor(it) }, background = ink.copy(alpha = .07f), ink = ink)
-        DashIcon(Res.drawable.ic_delete, "删除收藏", Modifier.testTag("btn_delete_favorite_${item.key}"),
-            size = 36, color = Color.Transparent, tint = ink.copy(alpha = .55f), onClick = onDelete)
+        DashChip(
+            model.groupName,
+            Modifier.widthIn(max = 78.dp),
+            size = 10,
+            dot = model.groupColor?.let { groupAccentColor(it) },
+            background = ink.copy(alpha = .07f),
+            ink = ink
+        )
+        DashIcon(
+            Res.drawable.ic_delete,
+            model.deleteDescription,
+            Modifier.testTag("btn_delete_favorite_${model.key}"),
+            size = 36,
+            color = Color.Transparent,
+            tint = ink.copy(alpha = .55f),
+            onClick = model.onDelete,
+        )
     }
 }
 
 /** 拖动把手：长按后上下拖。热区 36dp，比图标本身宽一点，好按 */
 @Composable
-private fun DragHandle(modifier: Modifier) {
+private fun DragHandle(
+    modifier: Modifier,
+    description: String = stringResource(FavoritesRes.string.fav_edit_drag),
+) {
     Box(modifier = modifier.size(36.dp), contentAlignment = Alignment.Center) {
         TrackrTheme.icons.DragGrip(
-            contentDescription = stringResource(FavoritesRes.string.fav_edit_drag),
+            contentDescription = description,
             // 拖拽是这一页唯一的排序入口，别用 outlineVariant（浅到看不见）
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.alpha(0.9f),
             size = 20.dp
-        )
-    }
-}
-
-/** 拖动中的一次手势：从 [fromIndex] 抓起，手指走到 [offsetPx] */
-private data class DragSession(
-    val id: String,
-    val fromIndex: Int,
-    val offsetPx: Float,
-    val rowHeightPx: Float,
-    val lastIndex: Int
-) {
-    /** 夹在列表范围内：拖到第一行 / 最后一行就不动了，别整行飞出卡片 */
-    private val clampedOffsetPx: Float
-        get() = offsetPx.coerceIn(-fromIndex * rowHeightPx, (lastIndex - fromIndex) * rowHeightPx)
-
-    /** 现在松手会落在哪一行 */
-    val targetIndex: Int
-        get() = (fromIndex + (clampedOffsetPx / rowHeightPx).roundToInt()).coerceIn(0, lastIndex)
-
-    /** 被拖那一行画在哪：跟手指走（夹过边界） */
-    val visualOffsetPx: Float
-        get() = clampedOffsetPx
-}
-
-/** 松手后的这一小段：视觉已经按新顺序站好，只剩被拖那行的零头要补间，等仓库回写后撤掉 */
-private data class PendingReorder(
-    /** 松手前的顺序：仓库还没回写时画出来的还是它 */
-    val before: List<String>,
-    /** 松手后的顺序：松手那一帧就按它画 */
-    val order: List<String>,
-    /** 被拖的那行，这时候只有它还有位移 */
-    val id: String,
-    /** 静态位置和手指位置还差多少 px（半行以内），补间到 0 */
-    val residualPx: Float
-)
-
-/**
- * 一行在拖动中要往哪挪（px）。
- *
- * 被拖的那行跟手指走；夹在起止之间的行各让出一格，看着就是「实时插进去」。
- * 行高取第一行的高度（这一页的行都是单行 / 两行小字，高度一致）。
- */
-internal fun dragShiftPx(
-    index: Int,
-    fromIndex: Int,
-    toIndex: Int,
-    dragging: Boolean,
-    dragOffsetPx: Float,
-    rowHeightPx: Float
-): Float = when {
-    dragging -> dragOffsetPx
-    fromIndex < index && index <= toIndex -> -rowHeightPx
-    toIndex <= index && index < fromIndex -> rowHeightPx
-    else -> 0f
-}
-
-/**
- * 松手时手指离落点还差多少（px，半行以内）。
- *
- * 松手那一帧列表的静态顺序就换成新顺序了：让过位的行静态位置正好落在落点上（位移直接归零），
- * 只有被拖那行还差「手指停在两个格子中间」的那点零头，从它补间回 0 就是一次干净的落位。
- * 别让其它行再补间一次 —— 它们的位移目标从 ±一行变成 0 的这 130ms，看着就是「松手后又插了一次」。
- */
-internal fun dropResidualPx(offsetPx: Float, fromIndex: Int, toIndex: Int, rowHeightPx: Float): Float =
-    offsetPx - (toIndex - fromIndex) * rowHeightPx
-
-/** 让位 / 落位的动画时长：短一点才跟得上手指 */
-private const val REORDER_ANIM_MS = 130
-
-/** 落位动画走完再撤 pending 的余量，免得抬起的样子在落位途中掉下去 */
-private const val SETTLE_HOLD_MS = REORDER_ANIM_MS + 32
-
-/** 离边缘多近开始自动翻页，以及最慢 / 最快每帧滚多少（以 dp 给，按屏幕密度换算） */
-private val AUTO_SCROLL_EDGE = 72.dp
-private val AUTO_SCROLL_MAX_STEP = 15.dp
-
-/**
- * 手指离视口上下边缘有多近 → 这一帧该滚多少（px，正 = 往下翻）。
- * 越靠边越快，中间是 0；[viewportBottom] 不合法时（还没布局）不动。
- */
-internal fun edgeScrollStepPx(
-    pointerY: Float,
-    viewportTop: Float,
-    viewportBottom: Float,
-    edgePx: Float,
-    maxStepPx: Float
-): Float {
-    if (viewportBottom <= viewportTop || edgePx <= 0f) return 0f
-    val topZoneEnd = viewportTop + edgePx
-    val bottomZoneStart = viewportBottom - edgePx
-    return when {
-        pointerY < topZoneEnd ->
-            -maxStepPx * ((topZoneEnd - pointerY) / edgePx).coerceIn(0f, 1f)
-        pointerY > bottomZoneStart ->
-            maxStepPx * ((pointerY - bottomZoneStart) / edgePx).coerceIn(0f, 1f)
-        else -> 0f
-    }
-}
-
-/**
- * 拖动时的边缘自动翻页：按速度逐帧 [LazyListState.scrollBy]，再把**实际滚了多少**回调出去。
- *
- * 回调很重要：列表往上滚了 5px，被拖的那行在内容里也要往下挪 5px，不然就从手指底下溜走了。
- *
- * [stepPx] 为 0 时外面不会起这个循环（空闲时一帧都不占）：拖到列表头尾滚不动了也会自己停下。
- */
-@Stable
-private class EdgeAutoScroller(private val listState: LazyListState) {
-
-    /** 每帧滚多少 px（正 = 往下翻），拖动时按手指离边缘的远近算出来 */
-    var stepPx by mutableStateOf(0f)
-        private set
-
-    /** 实际滚了多远（px），拖动那边拿去补 offset */
-    var onScrolled: ((Float) -> Unit)? = null
-
-    fun drive(step: Float) {
-        if (stepPx != step) stepPx = step
-    }
-
-    fun stop() {
-        if (stepPx != 0f) stepPx = 0f
-    }
-
-    suspend fun run() {
-        var lastFrameNanos = 0L
-        while (stepPx != 0f) {
-            val now = withFrameNanos { it }
-            val step = stepPx
-            if (step == 0f) break
-            // 按真实帧间隔折算，掉帧时不会滚得忽快忽慢
-            val dtMs = if (lastFrameNanos == 0L) 16f else ((now - lastFrameNanos) / 1_000_000f).coerceIn(1f, 32f)
-            lastFrameNanos = now
-            val consumed = listState.scrollBy(step * dtMs / 16f)
-            // 已经到顶 / 到底：别再空转
-            if (consumed == 0f) {
-                stop()
-                break
-            }
-            onScrolled?.invoke(consumed)
-        }
-    }
-}
-
-@Composable
-private fun rememberEdgeAutoScroller(listState: LazyListState): EdgeAutoScroller {
-    val scroller = remember(listState) { EdgeAutoScroller(listState) }
-    // 只有真的要滚的时候才起循环：平时（包括空闲的编辑页）不占帧
-    val running = scroller.stepPx != 0f
-    LaunchedEffect(scroller, running) {
-        if (running) scroller.run()
-    }
-    return scroller
-}
-
-/**
- * 一列可拖动排序的行（支持实时让位）。
- *
- * 拖动时只有被拖的那行跟手指走，其余行立刻挪开一格（带 130ms 动画），松手才把新顺序交出去。
- *
- * 松手那一帧**就按新顺序画**（[order] 取 `pending.order`）：让过位的行静态位置正好落在落点上，
- * 位移直接归零；只有被拖那行还差「手指停在两格之间」的零头（[dropResidualPx]），补间回 0。
- * 等仓库把 `ids` 换成这个顺序、落位也走完了，再撤掉 pending —— 两边的顺序已经一样，画面一丝不动。
- *
- * 注意位移和动画状态必须按行（[key] + `remember`）走：以前挂在「第几行」上，顺序一变，
- * 残留的位移就套到了别人头上，松手后看着又插了一次。
- */
-/** 非可观察可变引用：仅在事件回调中读写的布局坐标容器，避免触发无效重组 */
-private class MutableRef<T>(var value: T)
-
-@Composable
-private fun ReorderableColumn(
-    ids: List<String>,
-    onReorder: (List<String>) -> Unit,
-    autoScroll: EdgeAutoScroller,
-    viewportProvider: () -> Rect,
-    row: @Composable (id: String, handle: Modifier, lifted: Boolean) -> Unit
-) {
-    val density = LocalDensity.current
-    var rowHeightPx by remember { mutableFloatStateOf(with(density) { 56.dp.toPx() }) }
-    var drag by remember { mutableStateOf<DragSession?>(null) }
-    var pending by remember { mutableStateOf<PendingReorder?>(null) }
-    val edgePx = with(density) { AUTO_SCROLL_EDGE.toPx() }
-    val maxStepPx = with(density) { AUTO_SCROLL_MAX_STEP.toPx() }
-    val dragElevation = with(density) { 6.dp.toPx() }
-
-    // 画出来的顺序：松手那一帧就换成新顺序，各行静态位置立刻到位
-    val order = pending?.order ?: ids
-
-    // 仓库回写了（或者数据被别处改过）：等落位动画走完再撤 pending，抬起的样子不会中途掉下去
-    LaunchedEffect(ids, pending) {
-        val reorder = pending ?: return@LaunchedEffect
-        when (ids) {
-            reorder.order -> {
-                delay(SETTLE_HOLD_MS.toLong())
-                if (pending === reorder) pending = null
-            }
-            // 还没回写：先按落位画着，别闪回旧顺序
-            reorder.before -> Unit
-            // 数据被别处改过（比如同时删了一条）：这次落位作废，回到数据里的顺序
-            else -> pending = null
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        order.forEachIndexed { index, itemId ->
-            // 拆成独立 Composable 隔离重组作用域：拖动时只有正在拖的那 1 行和正在让位的 1 行重组，
-            // ReorderableColumn 与其余静止行在像素级拖动期间 0 重组。
-            key(itemId) {
-                ReorderableItemBox(
-                    itemId = itemId,
-                    index = index,
-                    order = order,
-                    dragProvider = { drag },
-                    pendingProvider = { pending },
-                    rowHeightPxProvider = { rowHeightPx },
-                    onMeasureFirstRowHeight = { h -> rowHeightPx = h },
-                    dragElevation = dragElevation,
-                    edgePx = edgePx,
-                    maxStepPx = maxStepPx,
-                    autoScroll = autoScroll,
-                    viewportProvider = viewportProvider,
-                    onDragStart = { startIndex, startOrder ->
-                        pending = null
-                        drag = DragSession(
-                            id = itemId,
-                            fromIndex = startIndex,
-                            offsetPx = 0f,
-                            rowHeightPx = rowHeightPx,
-                            lastIndex = startOrder.lastIndex
-                        )
-                        autoScroll.stop()
-                        autoScroll.onScrolled = { consumed ->
-                            drag = drag?.let { it.copy(offsetPx = it.offsetPx + consumed) }
-                        }
-                    },
-                    onDragDelta = { dy ->
-                        drag = drag?.let { it.copy(offsetPx = it.offsetPx + dy) }
-                    },
-                    onDragEnd = { currentOrder ->
-                        autoScroll.stop()
-                        autoScroll.onScrolled = null
-                        val ended = drag
-                        drag = null
-                        if (ended == null) return@ReorderableItemBox
-                        val to = ended.targetIndex
-                        val next = currentOrder.toMutableList()
-                            .apply { add(to, removeAt(ended.fromIndex)) }
-                        pending = PendingReorder(
-                            before = currentOrder,
-                            order = next,
-                            id = ended.id,
-                            residualPx = dropResidualPx(
-                                offsetPx = ended.visualOffsetPx,
-                                fromIndex = ended.fromIndex,
-                                toIndex = to,
-                                rowHeightPx = ended.rowHeightPx
-                            )
-                        )
-                        if (to != ended.fromIndex) onReorder(next)
-                    },
-                    onDragCancel = {
-                        autoScroll.stop()
-                        autoScroll.onScrolled = null
-                        drag = null
-                    },
-                    row = row
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReorderableItemBox(
-    itemId: String,
-    index: Int,
-    order: List<String>,
-    dragProvider: () -> DragSession?,
-    pendingProvider: () -> PendingReorder?,
-    rowHeightPxProvider: () -> Float,
-    onMeasureFirstRowHeight: (Float) -> Unit,
-    dragElevation: Float,
-    edgePx: Float,
-    maxStepPx: Float,
-    autoScroll: EdgeAutoScroller,
-    viewportProvider: () -> Rect,
-    onDragStart: (index: Int, order: List<String>) -> Unit,
-    onDragDelta: (Float) -> Unit,
-    onDragEnd: (order: List<String>) -> Unit,
-    onDragCancel: () -> Unit,
-    row: @Composable (id: String, handle: Modifier, lifted: Boolean) -> Unit
-) {
-    // 每行独立的把手坐标容器，非可观察，避免布局回调触发重组
-    val handleCoordsRef = remember { MutableRef<LayoutCoordinates?>(null) }
-    val dragging by remember(itemId) { derivedStateOf { dragProvider()?.id == itemId } }
-    val settling by remember(itemId) {
-        derivedStateOf { if (dragProvider() == null) pendingProvider()?.takeIf { it.id == itemId } else null }
-    }
-    val lettingWay by remember(itemId, index) {
-        derivedStateOf {
-            val session = dragProvider()
-            if (session != null && session.id != itemId) {
-                dragShiftPx(
-                    index = index,
-                    fromIndex = session.fromIndex,
-                    toIndex = session.targetIndex,
-                    dragging = false,
-                    dragOffsetPx = 0f,
-                    rowHeightPx = rowHeightPxProvider()
-                )
-            } else {
-                0f
-            }
-        }
-    }
-    // 让位走 130ms 缓动，才看得出「插进去了」；松手后这套位移就作废，不看它
-    val lettingWayShift = remember { Animatable(0f) }
-    LaunchedEffect(lettingWay) {
-        lettingWayShift.animateTo(lettingWay, tween(REORDER_ANIM_MS))
-    }
-
-    // 落位进度 0 -> 1：0 是松手那一帧（位移 = 零头），1 是站好（位移 0）。
-    val settleProgress = remember { Animatable(0f) }
-    LaunchedEffect(settling) {
-        settleProgress.snapTo(0f)
-        if (settling != null) settleProgress.animateTo(1f, tween(REORDER_ANIM_MS))
-    }
-
-    val isActiveDrag by remember { derivedStateOf { dragProvider() != null } }
-    val shift = when {
-        settling != null -> settling!!.residualPx * (1f - settleProgress.value)
-        !isActiveDrag -> 0f
-        dragging -> dragProvider()?.visualOffsetPx ?: 0f
-        else -> lettingWayShift.value
-    }
-    val editor = TrackrTheme.kit.favoriteEditor
-    val lifted = dragging || settling != null
-    val currentIndex by rememberUpdatedState(index)
-    val currentOrder by rememberUpdatedState(order)
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .onSizeChanged {
-                if (index == 0 && it.height > 0) onMeasureFirstRowHeight(it.height.toFloat())
-            }
-            .zIndex(if (lifted) 1f else 0f)
-            // graphicsLayer 要在 background 外面：拖动时底色和内容一起走
-            .graphicsLayer {
-                translationY = shift
-                shadowElevation = if (lifted) dragElevation else 0f
-                shape = editor.dragShape
-            }
-            .background(
-                if (lifted) editor.dragContainer else Color.Transparent
-            )
-    ) {
-        row(
-            itemId,
-            Modifier
-                .onGloballyPositioned { handleCoordsRef.value = it }
-                .pointerInput(itemId) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { onDragStart(currentIndex, currentOrder) },
-                        onDrag = { change, dragAmount: Offset ->
-                            change.consume()
-                            onDragDelta(dragAmount.y)
-                            // 靠近上下边缘就开着自动翻页，越靠边越快
-                            val viewport = viewportProvider()
-                            val y = handleCoordsRef.value?.localToWindow(change.position)?.y
-                            autoScroll.drive(
-                                if (y == null) {
-                                    0f
-                                } else {
-                                    edgeScrollStepPx(
-                                        pointerY = y,
-                                        viewportTop = viewport.top,
-                                        viewportBottom = viewport.bottom,
-                                        edgePx = edgePx,
-                                        maxStepPx = maxStepPx
-                                    )
-                                }
-                            )
-                        },
-                        onDragEnd = { onDragEnd(currentOrder) },
-                        onDragCancel = onDragCancel
-                    )
-                },
-            lifted
         )
     }
 }
@@ -1220,6 +833,7 @@ fun FavoritesEditRoute(
 ) {
     val items by viewModel.items.collectAsStateWithLifecycle()
     val favoriteGroups by viewModel.favoriteGroups.collectAsStateWithLifecycle()
+    val userMessages by viewModel.userMessages.collectAsStateWithLifecycle()
     val back = dropUnlessResumed { navigator.popChildPage() }
 
     FavoritesEditScreen(
@@ -1238,6 +852,8 @@ fun FavoritesEditRoute(
                 is FavoritesEditEvent.MoveItems -> viewModel.moveItems(event.keys)
             }
         },
-        modifier = modifier
+        modifier = modifier,
+        message = userMessages.firstOrNull(),
+        onMessageShown = viewModel::onMessageShown
     )
 }

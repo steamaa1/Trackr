@@ -21,9 +21,9 @@
 
 ## 2. 已经观察到的结果
 
-### 2026-12-15 · 当前 Debug 包复测
+### 2026-12-15 · 0.2.4 Debug 包基线复测
 
-SM-S9310，Android 16，Dashboard，已安装的 0.2.4 Debug 与本地 arm64 APK 的 SHA-256 一致（前 12 位 `cd176350e1dc`）。沿用手机当前设置，未锁定刷新率。每组每场景预热 2 轮，测量 5 轮。第一组测首页滑动、进出线路和等待缓存过期后进出线路，后两组只复测滑动。收藏线路已收班，本次没有测到车辆跟随。
+SM-S9310，Android 16，Nothing/Bento 组合，已安装的 0.2.4 Debug 与本地 arm64 APK 的 SHA-256 一致（前 12 位 `cd176350e1dc`）。沿用手机当前设置，未锁定刷新率。每组每场景预热 2 轮，测量 5 轮。第一组测首页滑动、进出线路和等待缓存过期后进出线路，后两组只复测滑动。收藏线路已收班，本次没有测到车辆跟随。
 
 | 组次 | 场景 | 轮数 | 帧数 | 卡顿率 | 慢 UI 帧 | 帧 P95 / P99 (ms) | 正向 / 返回中位数 (ms) |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -45,7 +45,7 @@ SKIP_BUILD=1 scripts/motion-probe.sh '示例线路' 5 scroll
 
 ### 2026-12-14 · 早期优化前后对照
 
-2026-12-14 的阶段 6.5 真机对照使用 SM-S9310、Android Debug、Dashboard。每个场景预热 2 轮、测量 5 轮。下表由当时的 `original.log` 和 `opt.log` 经 [motion-report.py](../scripts/motion-report.py) 汇总，两个版本均保留共享布局。帧耗时来自 gfxinfo 直方图，单位为毫秒。
+2026-12-14 的阶段 6.5 真机对照使用 SM-S9310、Android Debug、Nothing/Bento 组合。每个场景预热 2 轮、测量 5 轮。下表由当时的 `original.log` 和 `opt.log` 经 [motion-report.py](../scripts/motion-report.py) 汇总，两个版本均保留共享布局。帧耗时来自 gfxinfo 直方图，单位为毫秒。
 
 | 场景 | 帧数（原包 → 优化包） | 卡顿率 | 慢 UI 帧数 | P95 | P99 |
 |---|---:|---:|---:|---:|---:|
@@ -61,7 +61,7 @@ SKIP_BUILD=1 scripts/motion-probe.sh '示例线路' 5 scroll
 ## 3. 新主题沿用已有的数据和交互
 
 1. 按[多主题规范](theming.md)先判断改的是配色、排版、组件形态还是布局。仅改外观时，在 `ThemePack` 提供默认值，经 `ThemeResolver` 合并 `UxProfile`。业务组件消费 `MaterialTheme.*` 和 `TrackrTheme.*`，禁止按 `VisualStyle` 分支。
-2. 确实要换布局时，由 TrackrTheme.kit 对应槽位装配局部实现。两套布局复用同一个 ViewModel、事件和数据源。别同时组合两棵完整页面再用透明度切换。验证混搭，例如换了主题仍由用户覆写走向条样式。
+2. 通用交互壳（顶栏、操作底栏、设置行等）使用 `:core:designsystem` 内的单接口数据驱动语义组件，由组件内部读取 `TrackrTheme` 决定样式；强结构差异的领域模板消费同一份预计算的纯展示模型与回调（见[多主题规范](theming.md)）。两套布局复用同一个 ViewModel、事件、数据源与业务状态推导，禁止在样式分支里重复判断业务逻辑或同时组合两棵完整页面再用透明度切换。验证混搭，例如换了主题仍由用户覆写走向条样式。
 3. 缓存重复的文字分段、样式构造和形状时，把所有影响结果的值列入键。[Dashboard.kt](../core/designsystem/src/commonMain/kotlin/com/trackr/core/designsystem/component/dashboard/Dashboard.kt) 的 `MatrixTitle` 依赖文本、字号和主题文字样式，`DashTile` 的圆角只依赖半径。只记文本会在切主题后沿用旧字体，用整个页面状态作键又会让轮询冲掉缓存。简单取值无需逐个包 `remember`。
 4. [TrackrRoot](../composeApp/src/commonMain/kotlin/com/trackr/app/TrackrRoot.kt) 将共享元素和微动效偏好排除在整屏快照的触发条件之外。切开关时保持 `NavDisplay` 和共享布局结构稳定。[ThemeTransitionHost](../composeApp/src/commonMain/kotlin/com/trackr/app/ThemeTransitionHost.kt) 只在需要切换时捕获旧画面，原生地图、可见原生底栏等不适合快照的场景直接切换。
 
@@ -130,7 +130,7 @@ Modifier.offset { IntOffset((4.dp + thumbOffsetState.value).roundToPx(), 0) }
 |---|---|
 | [LineLayoutIsolationTest](../feature/line/src/androidHostTest/kotlin/com/trackr/ui/screens/linedetail/LineLayoutIsolationTest.kt) | 主卡折叠时轨道高度不变。两套车辆列表在 360 dp 限高、24 辆车时仍能选中正确车辆 |
 | [HorizontalRouteRailUiTest](../feature/line/src/androidHostTest/kotlin/com/trackr/ui/components/HorizontalRouteRailUiTest.kt) | 屏外站点滚入后出现，大字体下选中站和条件标签滚出时高度稳定 |
-| [TrackrSharedElementsTest](../core/ui/src/androidHostTest/kotlin/com/trackr/ui/motion/TrackrSharedElementsTest.kt) | 按键隔离重组、预激活后同帧启动、取消与离开组合清理 |
+| [TrackrSharedElementsTest](../core/ui/src/androidHostTest/kotlin/com/trackr/ui/motion/TrackrSharedElementsTest.kt) | 共享来源消歧、快速切车时隔离状态、取消与离开组合清理 |
 
 ### 再确认减少了哪些工作
 
@@ -153,11 +153,11 @@ Android Debug 和 benchmarkRelease 开启[布局追踪](../core/ui/src/commonMai
   -Pandroid.testInstrumentationRunnerArguments.lineName=示例线路
 ```
 
-检查[旅程脚本](../baselineprofile/src/main/java/com/trackr/baselineprofile/Journeys.kt)实际走到了目标页面。首页不可滚、找不到线路或没有车辆时，部分步骤可能跳过。按相同编译模式比较改动前后，分开报告 `CompilationMode.None` 与带 Baseline Profile 的 `Partial`，查看 `frameDurationCpuMs` 和设备支持时的 `frameOverrunMs`。iOS 用 Instruments 复测同一手势。编译、链接和 UI 测试都不能证明真机更流畅。
+[旅程脚本](../baselineprofile/src/main/java/com/trackr/baselineprofile/Journeys.kt)分别测量首页纵向滚动、切换页签、打开线路详情和单车跟随。每轮都要到达对应的起点和终点，滚动还要收到目标应用的纵向滚动事件。首页不可滚、找不到线路或没有车辆时，对应基准会报错，该轮不能作为性能样本。只有生成 Baseline Profile 时允许跳过缺少样本的可选操作。按相同编译模式比较改动前后，分开报告 `CompilationMode.None` 与带 Baseline Profile 的 `Partial`，查看 `frameDurationCpuMs` 和设备支持时的 `frameOverrunMs`。iOS 用 Instruments 复测同一手势。编译、链接和 UI 测试都不能证明真机更流畅。
 
 ### 提交前自检
 
 - [ ] 写清触发动作、预期更新区域和应保持稳定的区域。确认缓存键随主题、字号和数据正确失效。
-- [ ] 检查空数据、长列表、重复 ID、轮询与动画相遇、快速取消。按改动覆盖标准布局、Dashboard、混搭、长辈版与弱动效。
+- [ ] 检查空数据、长列表、重复 ID、轮询与动画相遇、快速取消。按改动覆盖 Classic、Bento、混搭、长辈版与弱动效。
 - [ ] 核对信息量、动画效果、点击命中和返回路径。记录执行过的测试与未覆盖项。
 - [ ] 报告性能收益时附前后提交、设备与系统、刷新率、构建与编译模式、主题、车站和车辆数量、缓存状态、预热与轮数、帧数和分位数。只验证了代码路径时，说明减少了哪项工作，把真机收益标为待测。

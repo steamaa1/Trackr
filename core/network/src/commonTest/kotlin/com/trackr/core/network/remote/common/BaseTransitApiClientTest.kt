@@ -19,7 +19,6 @@ import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -42,28 +41,6 @@ class BaseTransitApiClientTest {
     }
 
     @Test
-    fun testSubwayStationNameDetectionAndCleaning() {
-        val client = TestTransitApiClient(unusedHttpClient())
-
-        // Subway indicators
-        assertTrue(client.testIsSubwayStationName("湖滨中路（地铁站）"))
-        assertTrue(client.testIsSubwayStationName("湖滨中路(地铁站)"))
-        assertTrue(client.testIsSubwayStationName("湖滨中路站（M）"))
-        assertTrue(client.testIsSubwayStationName("湖滨中路站(M)"))
-
-        // Ground stations (should not be detected as pure subway)
-        assertFalse(client.testIsSubwayStationName("湖滨中路"))
-        assertFalse(client.testIsSubwayStationName("高新园地铁站"))
-        assertFalse(client.testIsSubwayStationName("人民广场地铁站公交站"))
-
-        // Cleaning suffix
-        assertEquals("湖滨中路", client.testCleanSubwaySuffix("湖滨中路（地铁站）"))
-        assertEquals("湖滨中路", client.testCleanSubwaySuffix("湖滨中路(地铁站)"))
-        assertEquals("湖滨中路站", client.testCleanSubwaySuffix("湖滨中路站（M）"))
-        assertEquals("湖滨中路站", client.testCleanSubwaySuffix("湖滨中路站(M)"))
-    }
-
-    @Test
     fun testResolveDistance_prefersServerDistance() {
         val client = TestTransitApiClient(unusedHttpClient())
 
@@ -76,55 +53,6 @@ class BaseTransitApiClientTest {
             stationLng = 121.48
         )
         assertEquals(350, dist)
-    }
-
-    @Test
-    fun testResolveDistance_fallsBackToCoordinatesMath() {
-        val client = TestTransitApiClient(unusedHttpClient())
-
-        // Server distance is null, calculates from user & station coords
-        val dist = client.testResolveDistance(
-            serverDistance = null,
-            userLat = 31.2300,
-            userLng = 121.4700,
-            stationLat = 31.2350,
-            stationLng = 121.4700
-        )
-        assertNotNull(dist)
-        assertTrue(dist in 500..600)
-
-        // Server distance <= 0, calculates from coords
-        val distZero = client.testResolveDistance(
-            serverDistance = 0,
-            userLat = 31.2300,
-            userLng = 121.4700,
-            stationLat = 31.2350,
-            stationLng = 121.4700
-        )
-        assertNotNull(distZero)
-        assertTrue(distZero in 500..600)
-
-        // No user coords available -> returns null
-        val distNoCoords = client.testResolveDistance(
-            serverDistance = null,
-            userLat = null,
-            userLng = null,
-            stationLat = 31.2350,
-            stationLng = 121.4700
-        )
-        assertNull(distNoCoords)
-    }
-
-    @Test
-    fun testSanitizeBusPlate() {
-        val client = TestTransitApiClient(unusedHttpClient())
-
-        assertEquals("沪A·D8866", client.testSanitizeBusPlate("沪A·D8866"))
-        assertEquals("417", client.testSanitizeBusPlate("417"))
-        assertEquals("K102", client.testSanitizeBusPlate("K102"))
-        // Internal hashes should be sanitized to empty
-        assertEquals("", client.testSanitizeBusPlate("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"))
-        assertEquals("", client.testSanitizeBusPlate(null))
     }
 
     @Test

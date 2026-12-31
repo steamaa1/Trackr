@@ -2,13 +2,6 @@ package com.trackr.ui.screens.me
 
 import com.trackr.core.domain.platform.BoardingTraceLog
 import com.trackr.core.domain.platform.LocationSource
-import com.trackr.core.model.CustomSourceConfig
-import com.trackr.core.model.CustomSourceMode
-import com.trackr.core.model.EngineMode
-import com.trackr.core.model.RailMode
-import com.trackr.core.model.ThemeMode
-import com.trackr.core.model.ScheduledReminder
-import com.trackr.core.model.TransitCodeProvider
 import com.trackr.core.model.UiMode
 import com.trackr.core.model.dataSourceStatus
 import com.trackr.core.testing.FakeAmapKeyRepository
@@ -98,24 +91,6 @@ class MeViewModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals(2, trace.shares)
         assertTrue(viewModel.uiState.value.userMessages.isEmpty())
-    }
-
-    @Test
-    fun initialState_reflectsRepositories() = runTest(main.dispatcher) {
-        val viewModel = createViewModel()
-        val state = viewModel.uiState.value
-
-        assertEquals(settings.customSource.value, state.customSource)
-        assertEquals(TransitCodeProvider.ASK_ALWAYS, state.preferredTransitCode)
-        assertEquals(2, state.alertThresholdStops)
-        assertTrue(state.isLiveNotificationEnabled)
-        assertTrue(state.showOnLockScreen)
-        // 首页「乘车码」按钮默认显示
-        assertTrue(state.showTransitCodeButton)
-        assertEquals("未配置", state.amapKeyStatus)
-        assertEquals("0.0.3", state.versionName)
-        // 没存过界面模式 = 标准版，开关关着
-        assertFalse(state.elderMode)
     }
 
     @Test
@@ -291,21 +266,6 @@ class MeViewModelTest {
     }
 
     @Test
-    fun alertThreshold_isGlobalSetting_choicesOneToThree() = runTest(main.dispatcher) {
-        val viewModel = createViewModel()
-        assertEquals(listOf(1, 2, 3), ALERT_THRESHOLD_CHOICES)
-
-        viewModel.onEvent(MeEvent.SetAlertThresholdStops(3))
-        testScheduler.advanceUntilIdle()
-        assertEquals(3, settings.alertThresholdStops.value)
-        assertEquals(3, viewModel.uiState.value.alertThresholdStops)
-
-        viewModel.onEvent(MeEvent.SetAlertThresholdStops(1))
-        testScheduler.advanceUntilIdle()
-        assertEquals(1, viewModel.uiState.value.alertThresholdStops)
-    }
-
-    @Test
     fun liveNotification_andLockScreen_toggle() = runTest(main.dispatcher) {
         val viewModel = createViewModel()
 
@@ -327,23 +287,6 @@ class MeViewModelTest {
     }
 
     @Test
-    fun liveUpdateRow_hiddenWhenLiveNotificationOff_orNoPlatformSupport() = runTest(main.dispatcher) {
-        val viewModel = createViewModel()
-        testScheduler.advanceUntilIdle()
-        assertEquals(LiveUpdateStatus(supported = true, allowed = false), viewModel.uiState.value.liveUpdate)
-
-        // 和原来一样：实时通知关着时不显示胶囊权限
-        viewModel.onEvent(MeEvent.SetLiveNotificationEnabled(false))
-        testScheduler.advanceUntilIdle()
-        assertNull(viewModel.uiState.value.liveUpdate)
-
-        // iOS：没有这项
-        val ios = createViewModel(liveUpdateAccess = null)
-        testScheduler.advanceUntilIdle()
-        assertNull(ios.uiState.value.liveUpdate)
-    }
-
-    @Test
     fun liveUpdate_openSettings_andRecheckOnResume() = runTest(main.dispatcher) {
         val viewModel = createViewModel()
         testScheduler.advanceUntilIdle()
@@ -359,19 +302,6 @@ class MeViewModelTest {
     }
 
     @Test
-    fun amapKeyStatus_followsRepository() = runTest(main.dispatcher) {
-        val viewModel = createViewModel()
-
-        amapKeys.setWebKey("w".repeat(32))
-        testScheduler.advanceUntilIdle()
-        assertEquals("仅路线规划", viewModel.uiState.value.amapKeyStatus)
-
-        amapKeys.setAndroidKey("a".repeat(32))
-        testScheduler.advanceUntilIdle()
-        assertEquals("地图与规划可用", viewModel.uiState.value.amapKeyStatus)
-    }
-
-    @Test
     fun noticesFromChildPages_showOnceThenConsumed() = runTest(main.dispatcher) {
         val viewModel = createViewModel()
         notices.post("提醒已保存：工作日 07:50 · 325")
@@ -384,41 +314,9 @@ class MeViewModelTest {
         testScheduler.advanceUntilIdle()
         assertTrue(viewModel.uiState.value.userMessages.isEmpty())
     }
-
-    @Test
-    fun reminderTexts_shortForms() {
-        assertEquals("仅一次", shortRepeatText(emptySet()))
-        assertEquals("工作日", shortRepeatText(setOf(1, 2, 3, 4, 5)))
-        assertEquals("每天", shortRepeatText((1..7).toSet()))
-        assertEquals("周末", shortRepeatText(setOf(6, 7)))
-        assertEquals("周一、三", shortRepeatText(setOf(3, 1)))
-        assertEquals("工作日 07:05 · 325", reminderSummary(reminder("a", hour = 7, minute = 5, lineName = "325")))
-    }
-
-    @Test
-    fun amapKeyStatusText_coversThreeStates() {
-        assertEquals("未配置", amapKeyStatusText(hasMapKey = false, canShowMap = false))
-        assertEquals("仅路线规划", amapKeyStatusText(hasMapKey = true, canShowMap = false))
-        assertEquals("地图与规划可用", amapKeyStatusText(hasMapKey = true, canShowMap = true))
-    }
-
-    private fun reminder(id: String, hour: Int, minute: Int, lineName: String) = ScheduledReminder(
-        id = id,
-        hour = hour,
-        minute = minute,
-        cityId = "034",
-        cityName = "上海",
-        lineId = "line_$id",
-        lineName = lineName,
-        direction = 0,
-        endStopName = "人民广场",
-        targetStopId = "stop_05",
-        targetStopName = "南京东路",
-        targetOrder = 5
-    )
 }
 
-/** 状态栏胶囊的 Fake：默认小米、没开权限 */
+/** 实时活动通知的 Fake：默认小米、未开权限 */
 class FakeLiveUpdateAccess(
     var current: LiveUpdateStatus = LiveUpdateStatus(supported = true, allowed = false)
 ) : LiveUpdateAccess {

@@ -69,11 +69,12 @@ import com.trackr.ui.screens.routeplan.dialog.SaveFavoriteDialog
 import com.trackr.ui.screens.routeplan.map.NoMapBackground
 import com.trackr.ui.screens.routeplan.map.RouteMap
 import com.trackr.ui.screens.routeplan.panel.SchemePanel
+import kotlin.time.Clock
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * 路线规划页（无状态）：全屏地图（没 Android Key / 平台没地图时只留底色）+ 顶部搜索岛 + 底部方案面板。
+ * 路线规划页（无状态）：全屏地图（没地图 Key / 平台没地图时只留底色）+ 顶部搜索岛 + 底部方案面板。
  * 状态全在 [state]，操作全走 [onEvent]；Snackbar 由 Route 管（[snackbarHostState]）。
  */
 @Composable
@@ -87,7 +88,7 @@ fun RoutePlanScreen(
     // 底部方案面板的实时高度：地图上的「回到定位」按钮贴着它的上沿一起上下移动
     val sheetHeight = remember { mutableStateOf(0.dp) }
 
-    // 返回键先收起提示：先终点、再起点（和原来一样）
+    // 返回键先收起提示：先终点、再起点
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         isBackEnabled = state.tipsField != null,
@@ -110,9 +111,11 @@ fun RoutePlanScreen(
     }
 
     val select: (Int) -> Unit = { index -> scope.launch { pagerState.animateScrollToPage(index) } }
+    val planNowMillis = remember(state.schemeTabs) { Clock.System.now().toEpochMilliseconds() }
+    val resultsModel = rememberRouteResultsModel(state, planNowMillis, onEvent)
     val density = LocalDensity.current
     val bottom = LocalBottomBarHeight.current
-    val hasPanel = state.isPlanning || state.planError != null || state.schemeTabs.isNotEmpty()
+    val hasPanel = resultsModel != null
     val selectedStop = state.selectedBusStop.takeIf { !hasPanel }
     val hasBottomOverlay = hasPanel || selectedStop != null
     val idleInset = bottom + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -135,16 +138,16 @@ fun RoutePlanScreen(
                 NoMapBackground()
             }
 
-            if (hasPanel) {
+            if (resultsModel != null) {
                 Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .onSizeChanged { sheetHeight.value = with(density) { it.height.toDp() } }
                 ) {
-                    TrackrTheme.kit.routeResults.Render(
-                        bento = { RouteResultTiles(state, pagerState, onEvent, select) },
-                        classic = { BottomSheetCard(state, pagerState, onEvent, select) }
-                    )
+                    when (TrackrTheme.componentStyle) {
+                        com.trackr.core.model.ComponentStyle.Bento -> RouteResultTiles(resultsModel, pagerState, select)
+                        com.trackr.core.model.ComponentStyle.Classic -> BottomSheetCard(resultsModel, pagerState, select)
+                    }
                 }
             } else if (selectedStop != null) {
                 Box(
@@ -186,9 +189,8 @@ fun RoutePlanScreen(
 /** 底部方案面板：规划中 / 出错 / 方案 */
 @Composable
 private fun BottomSheetCard(
-    state: RoutePlanUiState,
+    model: RouteResultsModel,
     pagerState: PagerState,
-    onEvent: (RoutePlanEvent) -> Unit,
     onSelectTab: (Int) -> Unit
 ) {
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -216,8 +218,8 @@ private fun BottomSheetCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            when {
-                state.isPlanning -> {
+            when (model) {
+                is RouteResultsModel.Loading -> {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -232,14 +234,14 @@ private fun BottomSheetCard(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = stringResource(RouteRes.string.route_plan_loading),
+                            text = model.label,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                state.planError != null -> {
+                is RouteResultsModel.Error -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -247,29 +249,23 @@ private fun BottomSheetCard(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = state.planError,
+                            text = model.message,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.testTag("route_plan_error")
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(onClick = { onEvent(RoutePlanEvent.Retry) }) {
-                            Text(stringResource(RouteRes.string.route_plan_retry))
+                        OutlinedButton(onClick = model.onRetry) {
+                            Text(model.retryLabel)
                         }
                     }
                 }
 
-                state.schemeTabs.isNotEmpty() -> {
+                is RouteResultsModel.Schemes -> {
                     SchemePanel(
-                        tabs = state.schemeTabs,
+                        model = model,
                         pagerState = pagerState,
-                        trackingSession = state.trackingSession,
                         onSelectScheme = onSelectTab,
-                        onLineClick = { onEvent(RoutePlanEvent.OpenLine(it)) },
-                        onSaveFavorite = { onEvent(RoutePlanEvent.OpenSaveDialog) },
-                        onStartTracking = { onEvent(RoutePlanEvent.StartTracking(it)) },
-                        onConfirmBoarded = { onEvent(RoutePlanEvent.ConfirmBoarded) },
-                        onStopTracking = { onEvent(RoutePlanEvent.StopTracking) }
                     )
                 }
             }

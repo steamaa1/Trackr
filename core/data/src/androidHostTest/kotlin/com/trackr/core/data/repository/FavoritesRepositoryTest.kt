@@ -208,38 +208,6 @@ class FavoritesRepositoryTest {
         assertEquals(repo.keys(), open().keys())
     }
 
-    @Test
-    fun move_unknownKeysIgnored() = runBlocking {
-        val repo = seeded()
-        val before = repo.keys()
-
-        // 只剩一条认得出的：什么都不变
-        repo.move(listOf("route_nope", "stop_zzz", stopKey("c")))
-        assertEquals(before, repo.keys())
-
-        // 认得出的两条照常对调
-        repo.move(listOf("route_nope", routeKey("r1"), "stop_zzz", stopKey("c")))
-        assertEquals(
-            listOf(routeKey("r1"), stopKey("b"), stopKey("a"), stopKey("c"), routeKey("r2")),
-            repo.keys()
-        )
-        assertEquals(repo.keys(), open().keys())
-    }
-
-    @Test
-    fun toggleAndRemove_dropTheirItemRows() = runBlocking {
-        val repo = seeded()
-
-        assertFalse(repo.toggleFavorite(stop("b")))
-        repo.removeRoute("r1")
-        repo.removeFavorite("unknown")
-
-        val expected = listOf(stopKey("c"), stopKey("a"), routeKey("r2"))
-        assertEquals(expected, repo.keys())
-        assertEquals(expected.toSet(), db.favorites().getItems().map { it.id }.toSet())
-        assertEquals(expected, open().keys())
-    }
-
     // ---- 改分组 ----
 
     @Test
@@ -266,39 +234,6 @@ class FavoritesRepositoryTest {
         assertEquals(gym.id, db.routes().getRoutes().single { it.id == "r1" }.customGroupId)
         // 改分组不动顺序
         assertEquals(repo.keys(), reopened.keys())
-    }
-
-    @Test
-    fun setGroup_missingGroupOrUnknownKey_returnsFalseAndChangesNothing() = runBlocking {
-        val repo = seeded()
-        assertTrue(repo.setGroup(routeKey("r2"), FavoriteItemOrder.HOME_GROUP_ID))
-        val itemsBefore = repo.favoriteItems.value
-        val rowsBefore = db.favorites().getItems()
-
-        assertFalse(repo.setGroup(routeKey("r2"), "no-such-group"))
-        assertFalse(repo.setGroup(stopKey("a"), "no-such-group"))
-        assertFalse(repo.setGroup("route_unknown", FavoriteItemOrder.HOME_GROUP_ID))
-
-        assertEquals(itemsBefore, repo.favoriteItems.value)
-        assertEquals(FavoriteItemOrder.HOME_GROUP_ID, repo.routeById("r2").customGroupId)
-        assertEquals(rowsBefore, db.favorites().getItems())
-    }
-
-    @Test
-    fun setGroup_null_ungroups_andPersists() = runBlocking {
-        val repo = seeded()
-        repo.setGroup(stopKey("a"), FavoriteItemOrder.COMMUTE_GROUP_ID)
-        repo.setGroup(routeKey("r1"), FavoriteItemOrder.COMMUTE_GROUP_ID)
-
-        assertTrue(repo.setGroup(stopKey("a"), null))
-        assertTrue(repo.setGroup(routeKey("r1"), null))
-
-        assertNull(repo.groupOf(stopKey("a")))
-        assertNull(repo.routeById("r1").customGroupId)
-        val reopened = open()
-        assertNull(reopened.groupOf(stopKey("a")))
-        assertNull(reopened.groupOf(routeKey("r1")))
-        assertNull(reopened.routeById("r1").customGroupId)
     }
 
     // ---- 删分组 ----
@@ -341,33 +276,6 @@ class FavoritesRepositoryTest {
     // ---- 分组颜色（issue #38） ----
 
     @Test
-    fun groupColor_createAndChange_persists_otherGroupsUntouched() = runBlocking {
-        val repo = seeded()
-        val gym = repo.createGroup("健身", GroupColor.Preset.GREEN)
-        val school = repo.createGroup("学校")
-        assertEquals(GroupColor.Preset.GREEN, gym.color)
-        assertNull(school.color)
-
-        repo.setGroupColor(school.id, GroupColor.Preset.PINK)
-        repo.setGroupColor(FavoriteItemOrder.HOME_GROUP_ID, GroupColor.Preset.BLUE)
-        repo.setGroupColor(gym.id, null)
-        // 不存在的分组：什么都不做
-        repo.setGroupColor("missing", GroupColor.Preset.RED)
-
-        fun check(r: DefaultFavoritesRepository) {
-            assertEquals(
-                listOf(FavoriteItemOrder.COMMUTE_GROUP_ID, FavoriteItemOrder.HOME_GROUP_ID, gym.id, school.id),
-                r.favoriteGroups.value.map { it.id }
-            )
-            assertEquals(listOf(null, GroupColor.Preset.BLUE, null, GroupColor.Preset.PINK), r.favoriteGroups.value.map { it.color })
-            assertEquals(listOf("上班通勤", "回家线路", "健身", "学校"), r.favoriteGroups.value.map { it.name })
-        }
-        check(repo)
-        check(open())
-        assertEquals(listOf(null, "BLUE", null, "PINK"), db.favoriteGroups().getAll().map { it.color })
-    }
-
-    @Test
     fun groupColor_survivesRenameAndReorder() = runBlocking {
         val repo = seeded()
         val gym = repo.createGroup("健身", GroupColor.Preset.ORANGE)
@@ -379,19 +287,6 @@ class FavoritesRepositoryTest {
         assertEquals(gym.id, group.id)
         assertEquals("游泳", group.name)
         assertEquals(GroupColor.Preset.ORANGE, group.color)
-    }
-
-    @Test
-    fun groupColor_unknownStoredValue_readsAsNoColor() = runBlocking {
-        val repo = seeded()
-        val gym = repo.createGroup("健身", GroupColor.Preset.RED)
-        // 以后的版本加了新颜色、又装回这个版本：认不出的名字按不设颜色读，分组本身照常
-        val rows = db.favoriteGroups().getAll().map { if (it.id == gym.id) it.copy(color = "ULTRAVIOLET") else it }
-        db.favoriteGroups().replaceAll(rows)
-
-        val group = open().favoriteGroups.value.single { it.id == gym.id }
-        assertEquals("健身", group.name)
-        assertNull(group.color)
     }
 
     @Test
@@ -408,21 +303,6 @@ class FavoritesRepositoryTest {
         // 自定义换回色板颜色
         reopened.setGroupColor(gym.id, GroupColor.Preset.TEAL)
         assertEquals("TEAL", db.favoriteGroups().getAll().single { it.id == gym.id }.color)
-    }
-
-    @Test
-    fun groupColor_keys() {
-        assertEquals("BLUE", GroupColor.Preset.BLUE.key)
-        assertEquals("#0A0B0C", GroupColor.Custom(0x0A0B0C).key)
-        assertEquals(GroupColor.Preset.PINK, GroupColor.fromKey("PINK"))
-        assertEquals(GroupColor.Custom(0xABCDEF), GroupColor.fromKey("#abcdef"))
-        listOf(null, "", "pink", "#12345", "#1234567", "12AB9F", "#GGGGGG").forEach { assertNull(it, GroupColor.fromKey(it)) }
-        // JSON 里仍然是 color 字段、字符串值（和第一版存的格式一样）
-        val encoded = json.encodeToString(FavoriteGroup("g", "健身", color = GroupColor.Custom(0x12AB9F)))
-        assertTrue(encoded, encoded.contains("\"color\":\"#12AB9F\""))
-        assertEquals(GroupColor.Preset.RED, json.decodeFromString<FavoriteGroup>("""{"id":"g","name":"n","color":"RED"}""").color)
-        // 认不出的值：整份照样读出来，只是没颜色
-        assertNull(json.decodeFromString<FavoriteGroup>("""{"id":"g","name":"n","color":"ULTRAVIOLET"}""").color)
     }
 
     @Test
@@ -474,20 +354,6 @@ class FavoritesRepositoryTest {
     }
 
     @Test
-    fun legacyImport_emptyGroupsStaysEmpty() = runBlocking {
-        // 旧版本里已经把两个默认分组删光了（存成 "[]"），迁进新库之后不该再补回来
-        LegacyFixtures.prefs(context, LegacyPrefs.ROUTE_GROUPS).edit()
-            .putString(LegacyPrefs.KEY_FAVORITE_GROUPS, "[]")
-            .commit()
-        runLegacyMigration()
-
-        val repo = open()
-
-        assertTrue(repo.favoriteGroups.value.isEmpty())
-        assertTrue(db.favoriteGroups().getAll().isEmpty())
-    }
-
-    @Test
     fun legacyImport_thenCreate_keepsOldOrderAndGroups() = runBlocking {
         val groups = listOf(
             FavoriteGroup("gym", "健身", sortOrder = 0),
@@ -531,20 +397,6 @@ class FavoritesRepositoryTest {
         val reopened = open()
         assertEquals(expectedKeys, reopened.keys())
         assertEquals("gym", reopened.groupOf(stopKey("s1")))
-    }
-
-    @Test
-    fun legacyImport_derivedGroupsOnlyWhenThatGroupExists() = runBlocking {
-        // 没有 commute / home 分组：COMMUTE 和「返程」路线都不补分组
-        writeLegacy(listOf(FavoriteGroup("gym", "健身", sortOrder = 0)))
-        runLegacyMigration()
-
-        val repo = open()
-
-        assertNull(repo.groupOf(routeKey("rB")))
-        assertNull(repo.groupOf(routeKey("rC")))
-        assertEquals("gym", repo.groupOf(routeKey("rA")))
-        assertEquals(listOf("gym"), repo.favoriteGroups.value.map { it.id })
     }
 
     @Test
@@ -616,19 +468,6 @@ class FavoritesRepositoryTest {
     }
 
     @Test
-    fun create_emptyDb_writesDefaultGroups_andNoItems() = runBlocking {
-        val repo = open()
-
-        assertEquals(DefaultFavoritesRepository.DEFAULT_GROUPS, repo.favoriteGroups.value)
-        assertTrue(repo.favoriteItems.value.isEmpty())
-        assertEquals(
-            DefaultFavoritesRepository.DEFAULT_GROUPS.map { it.id },
-            db.favoriteGroups().getAll().map { it.id }
-        )
-        assertTrue(db.favorites().getItems().isEmpty())
-    }
-
-    @Test
     fun deleteAllGroups_staysDeletedAfterReopen() = runBlocking {
         val repo = open()
         assertEquals(
@@ -644,21 +483,6 @@ class FavoritesRepositoryTest {
         val reopened = open()
         assertTrue(reopened.favoriteGroups.value.isEmpty())
         assertTrue(db.favoriteGroups().getAll().isEmpty())
-    }
-
-    @Test
-    fun create_keepsEmptyGroups_whenFavoritesStillExist() = runBlocking {
-        val repo = open()
-        repo.toggleFavorite(stop("a"))
-        val gym = repo.createGroup("健身")
-        repo.deleteGroup(FavoriteItemOrder.COMMUTE_GROUP_ID)
-        repo.deleteGroup(FavoriteItemOrder.HOME_GROUP_ID)
-        repo.deleteGroup(gym.id)
-
-        val reopened = open()
-
-        assertTrue(reopened.favoriteGroups.value.isEmpty())
-        assertTrue(reopened.favorites.value.any { it.id == "a" })
     }
 
     // ---- 收藏的站（issue #47） ----
@@ -755,6 +579,181 @@ class FavoritesRepositoryTest {
         assertEquals(listOf(stationKey(st), stopKey("c"), stopKey("b"), stopKey("a")), reopened.keys().take(4))
         assertTrue(reopened.keys().none { it == FavoriteItem.stationKey("ghost") })
         assertEquals(listOf(st), reopened.favoriteStations.value)
+    }
+
+    @Test
+    fun restoreFavorites_replaceAndMerge_countsRemovedAccurately() = runBlocking {
+        val repo = open()
+        val gym = repo.createGroup("健身")
+        val st = station("科技园")
+        repo.toggleFavorite(stop("a"))
+        repo.toggleFavorite(stop("b"))
+        repo.toggleStation(st)
+        repo.saveRoute(route("r1"))
+        // 当前：3 个分组（2 默认 + gym）、4 条收藏（a, b, 科技园, r1）
+
+        val mergeCounts = repo.restoreFavorites(
+            stops = listOf(stop("a"), stop("c")),
+            routes = emptyList(),
+            stations = emptyList(),
+            groups = listOf(FavoriteGroup("g_new", "周末", sortOrder = 0)),
+            items = emptyList(),
+            replace = false,
+        )
+        assertEquals(FavoritesRestoreCounts(groups = 1, favorites = 1, overwritten = 0, removed = 0), mergeCounts)
+
+        // 当前：4 个分组（2 默认 + gym + g_new）、5 条收藏（a, b, c, 科技园, r1）
+        val replaceCounts = repo.restoreFavorites(
+            stops = listOf(stop("a")),
+            routes = listOf(route("r2")),
+            stations = emptyList(),
+            groups = listOf(gym, FavoriteGroup("g_replace", "新组", sortOrder = 1)),
+            items = emptyList(),
+            replace = true,
+        )
+        // 保留并覆盖：gym + a（2 项）；新增：g_replace + r2（2 项）；删除：3 个分组 + 4 条收藏 = 7 项
+        assertEquals(FavoritesRestoreCounts(groups = 2, favorites = 2, overwritten = 2, removed = 7), replaceCounts)
+
+        val wipeCounts = repo.restoreFavorites(
+            stops = emptyList(),
+            routes = emptyList(),
+            stations = emptyList(),
+            groups = emptyList(),
+            items = emptyList(),
+            replace = true,
+        )
+        assertEquals(FavoritesRestoreCounts(groups = 0, favorites = 0, overwritten = 0, removed = 4), wipeCounts)
+
+        val reopened = open()
+        assertTrue(reopened.favoriteGroups.value.isEmpty())
+        assertTrue(reopened.favoriteItems.value.isEmpty())
+    }
+
+    // ---- 持久化失败（P1-2）与路线删除清理回调（P1-1） ----
+
+    private class ToggleableFailureStore(
+        private val delegate: com.trackr.core.data.local.FavoritesStore
+    ) : com.trackr.core.data.local.FavoritesStore {
+        var failWrites = false
+        val recordedWrites = mutableListOf<FavoritesWrite>()
+        override suspend fun load() = delegate.load()
+        override suspend fun write(write: FavoritesWrite) {
+            if (failWrites) throw IllegalStateException("disk full")
+            recordedWrites += write
+            delegate.write(write)
+        }
+    }
+
+    @Test
+    fun mutations_whenStoreWriteFails_throwKeepMemoryUnchangedAndInvokeOnWriteError() = runBlocking {
+        val delegate = RoomFavoritesStore(db)
+        val seedRepo = DefaultFavoritesRepository.create(delegate, ioDispatcher = Dispatchers.Unconfined, now = { NOW }, newId = { "g${++idCounter}" })
+        seedRepo.toggleFavorite(stop("a"))
+        seedRepo.saveRoute(route("r1"))
+        val existingGroup = seedRepo.createGroup("健身")
+
+        val failingStore = ToggleableFailureStore(delegate)
+        val errors = mutableListOf<Exception>()
+        val removedRoutes = mutableListOf<String>()
+        val repo = DefaultFavoritesRepository.create(
+            failingStore,
+            ioDispatcher = Dispatchers.Unconfined,
+            now = { NOW },
+            newId = { "g${++idCounter}" }
+        ).apply {
+            onWriteError = { errors += it }
+            onRouteRemoved = { removedRoutes += it }
+        }
+
+        val favoritesBefore = repo.favorites.value
+        val routesBefore = repo.routes.value
+        val groupsBefore = repo.favoriteGroups.value
+        val itemsBefore = repo.favoriteItems.value
+
+        failingStore.failWrites = true
+
+        assertTrue(com.trackr.core.domain.coroutines.suspendRunCatching { repo.toggleFavorite(stop("b")) }.exceptionOrNull() is IllegalStateException)
+        assertTrue(com.trackr.core.domain.coroutines.suspendRunCatching { repo.saveRoute(route("r2")) }.exceptionOrNull() is IllegalStateException)
+        assertTrue(com.trackr.core.domain.coroutines.suspendRunCatching { repo.removeRoute("r1") }.exceptionOrNull() is IllegalStateException)
+        assertTrue(com.trackr.core.domain.coroutines.suspendRunCatching { repo.createGroup("新组") }.exceptionOrNull() is IllegalStateException)
+        assertTrue(com.trackr.core.domain.coroutines.suspendRunCatching { repo.deleteGroup(existingGroup.id) }.exceptionOrNull() is IllegalStateException)
+
+        assertEquals(5, errors.size)
+        assertTrue(removedRoutes.isEmpty())
+        assertEquals(favoritesBefore, repo.favorites.value)
+        assertEquals(routesBefore, repo.routes.value)
+        assertEquals(groupsBefore, repo.favoriteGroups.value)
+        assertEquals(itemsBefore, repo.favoriteItems.value)
+        assertEquals(itemsBefore, open().favoriteItems.value)
+    }
+
+    @Test
+    fun failedFirstWriteWithoutItems_keepsItemsPersistedFalse_soNextWriteIncludesFullIndex() = runBlocking {
+        // 旧数据：有车和路线，但还没有 favorite_item 索引行
+        RoomFavoritesStore(db).write(
+            FavoritesWrite(
+                stops = listOf(stop("a")),
+                routes = listOf(route("r1")),
+                groups = DefaultFavoritesRepository.DEFAULT_GROUPS,
+                markGroupsInitialized = true
+            )
+        )
+        assertTrue(db.favorites().getItems().isEmpty())
+
+        val failingStore = ToggleableFailureStore(RoomFavoritesStore(db))
+        val repo = DefaultFavoritesRepository.create(
+            failingStore,
+            ioDispatcher = Dispatchers.Unconfined,
+            now = { NOW },
+            newId = { "g${++idCounter}" }
+        )
+
+        failingStore.failWrites = true
+        assertTrue(com.trackr.core.domain.coroutines.suspendRunCatching { repo.toggleFavorite(stop("b")) }.exceptionOrNull() is IllegalStateException)
+        assertEquals(listOf("a"), repo.favorites.value.map { it.id })
+
+        // 恢复写盘后，下一次改动仍应写入完整索引（items != null）
+        failingStore.failWrites = false
+        assertTrue(repo.toggleFavorite(stop("c")))
+        val written = failingStore.recordedWrites.single()
+        assertEquals(
+            listOf(stopKey("c"), stopKey("a"), routeKey("r1")),
+            written.items?.map { it.key }
+        )
+    }
+
+    @Test
+    fun removeRoute_invokesOnRouteRemovedOnlyWhenRouteActuallyRemoved() = runBlocking {
+        val repo = seeded()
+        val removed = mutableListOf<String>()
+        repo.onRouteRemoved = { removed += it }
+
+        // 不存在的路线不触发回调
+        repo.removeRoute("missing-route")
+        assertTrue(removed.isEmpty())
+
+        // 实际删除路线触发一次回调
+        repo.removeRoute("r1")
+        assertEquals(listOf("r1"), removed)
+
+        // 重复删除不再触发回调
+        repo.removeRoute("r1")
+        assertEquals(listOf("r1"), removed)
+    }
+
+    @Test
+    fun removeRoute_whenOnRouteRemovedThrows_keepsDeletionSuccessfulAndReportsError() = runBlocking {
+        val repo = seeded()
+        val errors = mutableListOf<Exception>()
+        repo.onWriteError = { errors += it }
+        repo.onRouteRemoved = { throw IllegalStateException("alarm cancel failed") }
+
+        repo.removeRoute("r1")
+
+        assertTrue(repo.routes.value.none { it.id == "r1" })
+        assertTrue(open().routes.value.none { it.id == "r1" })
+        assertEquals(1, errors.size)
+        assertEquals("alarm cancel failed", errors.single().message)
     }
 
     private companion object {

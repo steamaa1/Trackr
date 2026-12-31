@@ -1,5 +1,6 @@
 package com.trackr.core.network.provider.mygolbs
 
+import com.trackr.core.network.remote.common.suspendRunCatching
 import com.trackr.core.domain.math.RouteProjectionMath
 import com.trackr.core.model.BusLineDetail
 import com.trackr.core.model.BusLineDirection
@@ -53,7 +54,7 @@ class MygolbsTransitProvider(
         userLng: Double?
     ): TransitSearchResult = coroutineScope {
         val linesDeferred = async {
-            runCatching {
+            suspendRunCatching {
                 mygolbsClient.searchLines(
                     cityCode = city.mygolbsCityCode.orEmpty(),
                     cityName = city.cityName,
@@ -63,7 +64,7 @@ class MygolbsTransitProvider(
         }
 
         val stopsDeferred = async {
-            runCatching {
+            suspendRunCatching {
                 mygolbsClient.searchStops(
                     cityName = city.cityName,
                     keyword = keyword
@@ -106,7 +107,7 @@ class MygolbsTransitProvider(
             return emptyList()
         }
 
-        val stop = runCatching {
+        val stop = suspendRunCatching {
             mygolbsClient.getStopLines(city.cityName, cleanName)
         }.getOrNull()
 

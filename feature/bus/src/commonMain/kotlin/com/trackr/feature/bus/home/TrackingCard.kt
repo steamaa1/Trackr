@@ -12,7 +12,7 @@ import com.trackr.ui.components.arrival.ArrivalHeroTile
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * 追踪卡（v3）：一项追踪一张 —— 同时追多条线时每张卡写自己那条线的到站，点卡片去这条线的线路页，
+ * 追踪卡：一项追踪一张 —— 同时追多条线时每张卡写自己那条线的到站，点卡片去这条线的线路页，
  * 点「结束」只停这一项（一起等里则是去掉这一条线）。
  *
  * 视觉形态由 `:core:ui` 的 [ArrivalHeroTile] 与 `:core:designsystem` 的 `TrackrHeroTile` 统一驱动，
@@ -21,23 +21,18 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun TrackingCard(
     card: TrackingCardUi,
+    endLabel: String,
+    proximityDots: Int,
     onOpen: () -> Unit,
     onStop: () -> Unit,
 ) {
     val dimens = TrackrTheme.dimens
-    val proximityDots = when (card.arrival.tone) {
-        ArrivalTone.Go -> 5
-        ArrivalTone.Normal -> 3
-        ArrivalTone.Warn -> 2
-        ArrivalTone.Mute -> 1
-    }
-
     ArrivalHeroTile(
         title = card.title,
         arrival = card.arrival,
         detail = card.detail,
         onOpen = onOpen,
-        actionLabel = stringResource(Res.string.action_end),
+        actionLabel = endLabel,
         onAction = onStop,
         modifier = Modifier
             .padding(horizontal = dimens.screenPadding)

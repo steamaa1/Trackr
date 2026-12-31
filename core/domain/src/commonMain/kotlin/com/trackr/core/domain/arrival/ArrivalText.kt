@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 import kotlin.time.Instant
 
 /**
- * 到站文字的颜色（v3「到站数字怎么上色」）：
+ * 到站文字的颜色：
  * - [Go] 绿：已到站 / ≤ 1 站 / ≤ 3 分钟
  * - [Normal] 正文色：在路上
  * - [Mute] 灰：车都过了、还没发车、加载中、没网
@@ -19,8 +19,14 @@ import kotlin.time.Instant
  */
 enum class ArrivalTone { Go, Normal, Mute, Warn }
 
+/** 到站读数的结构化类别，供紧凑样式直接读取而无需反向解析中文文案。 */
+enum class ArrivalKind { Loading, Arriving, Minutes, Other }
+
+/** 当前时刻相对线路首末班所处的运营窗口 */
+enum class OperatingWindow { InService, BeforeFirst, AfterLast, Unknown }
+
 /**
- * 到站大字的 8 种状态（v3「到站大字的 8 种状态」）。
+ * 到站大字的 8 种状态。
  * 首页行、线路页、追踪卡、通知、小组件都用这一套。
  */
 sealed interface ArrivalState {
@@ -95,7 +101,9 @@ data class ArrivalDisplay(
     val short: String,
     val tone: ArrivalTone,
     val detailIsWarning: Boolean = false,
-    val spoken: String
+    val spoken: String,
+    val kind: ArrivalKind = ArrivalKind.Other,
+    val minutes: Int? = null
 ) {
     /** 大字整句：「8 分钟」「到站了」 */
     val headline: String get() = if (unit == null) value else "$value $unit"
@@ -205,7 +213,8 @@ object ArrivalText {
     /**
      * 由整条线的实时数据判状态（线路页、小组件）。
      *
-     * @param now 现在的本地时刻；给了才会在「车都过了、没有下一班、已过末班」时判成 [ArrivalState.Ended]
+     * @param now 现在的本地时刻；给了才会在「运营中但无在途车」按首末班窗口判 [ArrivalState.NotStarted] / [ArrivalState.Ended]，
+     *   以及在「车都过了、没有下一班、已过末班」时判成 [ArrivalState.Ended]
      */
     fun stateFor(
         targetOrder: Int,
@@ -241,14 +250,19 @@ object ArrivalText {
             LineOperatingState.NO_REALTIME ->
                 ArrivalState.NoService("未开通实时", operatingHoursText(firstTime, lastTime))
             LineOperatingState.RUNNING -> when {
+                buses.isEmpty() -> when (operatingWindow(now, firstTime, lastTime)) {
+                    OperatingWindow.BeforeFirst -> ArrivalState.NotStarted(firstTime, next, startStop)
+                    OperatingWindow.AfterLast -> ArrivalState.Ended(firstTime, lastTime)
+                    OperatingWindow.InService, OperatingWindow.Unknown ->
+                        if (next != null) {
+                            ArrivalState.AllPassed(next, startStop, lastTime)
+                        } else {
+                            ArrivalState.NoService("暂无在途车辆", operatingHoursText(firstTime, lastTime))
+                        }
+                }
                 next != null -> ArrivalState.AllPassed(next, startStop, lastTime)
-                buses.isNotEmpty() ->
-                    if (isPastLastBus(now, firstTime, lastTime)) {
-                        ArrivalState.Ended(firstTime, lastTime)
-                    } else {
-                        ArrivalState.AllPassed(null, startStop, lastTime)
-                    }
-                else -> ArrivalState.NoService("暂无在途车辆", operatingHoursText(firstTime, lastTime))
+                isPastLastBus(now, firstTime, lastTime) -> ArrivalState.Ended(firstTime, lastTime)
+                else -> ArrivalState.AllPassed(null, startStop, lastTime)
             }
         }
     }
@@ -283,7 +297,8 @@ object ArrivalText {
                 detail = "正在查车…",
                 short = "正在查车…",
                 tone = ArrivalTone.Mute,
-                spoken = "${who}正在查车"
+                spoken = "${who}正在查车",
+                kind = ArrivalKind.Loading
             )
 
             is ArrivalState.OnTheWay -> formatOnTheWay(state, who, toStop)
@@ -298,7 +313,8 @@ object ArrivalText {
                     short = listOfNotNull("到站了", nextPart).joinToString(" · "),
                     tone = ArrivalTone.Go,
                     spoken = "${who}车${toStop.ifEmpty { "到站" }}了，快去上车" +
-                        (nextPart?.let { "，$it" } ?: "")
+                        (nextPart?.let { "，$it" } ?: ""),
+                    kind = ArrivalKind.Arriving
                 )
             }
 
@@ -419,7 +435,9 @@ object ArrivalText {
                 detail = stopsText.orEmpty(),
                 short = listOfNotNull("$minutes 分钟", stopsText).joinToString(" · "),
                 tone = tone,
-                spoken = "$who${spokenStops}大约 $minutes 分钟${toStop.ifEmpty { "到站" }}"
+                spoken = "$who${spokenStops}大约 $minutes 分钟${toStop.ifEmpty { "到站" }}",
+                kind = ArrivalKind.Minutes,
+                minutes = minutes
             )
             stops != null && stops > 0 -> ArrivalDisplay(
                 value = stops.toString(),
@@ -486,7 +504,31 @@ object ArrivalText {
     }
 
     /**
-     * 是否已过末班：[now] 晚于末班时刻。
+     * 判断 [now] 相对首末班 [firstTime]–[lastTime] 的运营窗口（按分钟精度，如 01:15:59 仍在 01:15 运营内）。
+     * - 常规线（首班 < 末班）：早于首班为 [OperatingWindow.BeforeFirst]，晚于末班为 [OperatingWindow.AfterLast]，其余为 [OperatingWindow.InService]。
+     * - 跨午夜线（首班 > 末班，如 19:10–01:15）：末班之后至首班之前的休息时段为 [OperatingWindow.BeforeFirst]，其余为 [OperatingWindow.InService]。
+     * - 任一时刻缺失、无法解析或首末班相同（如 24 小时线）返回 [OperatingWindow.Unknown]。
+     */
+    fun operatingWindow(now: LocalTime?, firstTime: String, lastTime: String): OperatingWindow {
+        if (now == null) return OperatingWindow.Unknown
+        val first = parseClock(firstTime) ?: return OperatingWindow.Unknown
+        val last = parseClock(lastTime) ?: return OperatingWindow.Unknown
+        if (first == last) return OperatingWindow.Unknown
+        val time = LocalTime(now.hour, now.minute)
+        return if (first < last) {
+            when {
+                time < first -> OperatingWindow.BeforeFirst
+                time > last -> OperatingWindow.AfterLast
+                else -> OperatingWindow.InService
+            }
+        } else {
+            // 夜班跨零点，末班至当晚首班之间才是休息时段
+            if (time > last && time < first) OperatingWindow.BeforeFirst else OperatingWindow.InService
+        }
+    }
+
+    /**
+     * 是否已过末班：[now]（按分钟精度）晚于末班时刻。
      * 末班早于首班（跨午夜的线）或时间认不出时不判，返回 false。
      */
     fun isPastLastBus(now: LocalTime?, firstTime: String, lastTime: String): Boolean {
@@ -494,7 +536,7 @@ object ArrivalText {
         val last = parseClock(lastTime) ?: return false
         val first = parseClock(firstTime)
         if (first != null && last < first) return false
-        return now > last
+        return LocalTime(now.hour, now.minute) > last
     }
 
     /** 毫秒时间戳换成本地时刻 */

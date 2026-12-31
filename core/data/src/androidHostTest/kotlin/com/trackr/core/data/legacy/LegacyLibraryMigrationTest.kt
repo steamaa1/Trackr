@@ -180,14 +180,14 @@ class LegacyLibraryMigrationTest {
         migrate()
         assertEquals("android-key-123", keysNow()[AmapKeyKeys.ANDROID])
         assertEquals("web-key-456", keysNow()[AmapKeyKeys.WEB])
-        // Key 不进设置文件（设置文件参与备份，R22）
+        // Key 不进设置文件（设置文件参与备份）
         assertNull(settingsNow()[AmapKeyKeys.ANDROID])
         assertNull(settingsNow()[AmapKeyKeys.WEB])
     }
 
     @Test
     fun amapKeys_pre0a4fdab_readFromTrackrPrefs_andLeftInPlace() = runBlocking {
-        // 0a4fdab 之前：Key 在 trackr_prefs，trackr_amap_keys 还不存在
+        // 早期版本：Key 在 trackr_prefs，trackr_amap_keys 还不存在
         LegacyFixtures.prefs(context, LegacyPrefs.TRANSIT).edit()
             .putString("custom_amap_android_key", " old-android ")
             .putString("custom_amap_web_key", "old-web")
