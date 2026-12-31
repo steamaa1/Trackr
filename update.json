@@ -1,0 +1,13 @@
+{
+  "versionCode": 29,
+  "versionName": "0.2.5-beta.3",
+  "minSupportedVersionCode": 1,
+  "changelog": "内置旧版车来了 / 掌上公交数据源（接口地址来自上游），并支持切换、停用与自建数据源。",
+  "downloadUrl": "https://github.com/steamaa1/Trackr/releases/tag/v0.2.5-beta.3",
+  "downloadUrls": {
+    "arm64-v8a": "https://github.com/steamaa1/Trackr/releases/download/v0.2.5-beta.3/trackr-0.2.5-beta.3-arm64-v8a.apk",
+    "armeabi-v7a": "https://github.com/steamaa1/Trackr/releases/download/v0.2.5-beta.3/trackr-0.2.5-beta.3-armeabi-v7a.apk"
+  },
+  "publishTime": "2026-12-31",
+  "forceUpdate": false
+}
