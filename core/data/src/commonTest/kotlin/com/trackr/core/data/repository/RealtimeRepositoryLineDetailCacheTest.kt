@@ -96,7 +96,7 @@ class RealtimeRepositoryLineDetailCacheTest {
 
     private val city = TransitCity(cityId = "034", cityName = "上海")
     private var now = 10_000L
-    private val settings = FakeSettingsRepository()
+    private val settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) }
     private lateinit var provider: GatedLineProvider
     private lateinit var repository: DefaultRealtimeRepository
 

@@ -6,6 +6,7 @@ import com.trackr.core.model.BusLineDetail
 import com.trackr.core.model.BusLineDirection
 import com.trackr.core.model.BusStop
 import com.trackr.core.model.DataSourceType
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.FavoriteStationLine
 import com.trackr.core.model.LineTimetable
 import com.trackr.core.model.NearbyStop
@@ -124,7 +125,7 @@ class RealtimeRepositorySourceGenerationTest {
 
     @Test
     fun resolveCityByLocation_failsWhenSourceSwitchesDuringResolveLocationByCoords() = runBlocking {
-        val settings = FakeSettingsRepository()
+        val settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) }
         val started = CompletableDeferred<Unit>()
         val gate = CompletableDeferred<Unit>()
         val provider = GatedSourceProvider().apply {
@@ -155,7 +156,7 @@ class RealtimeRepositorySourceGenerationTest {
 
     @Test
     fun resolveCityByLocation_failsWhenSourceSwitchesDuringPlatformGeocoder() = runBlocking {
-        val settings = FakeSettingsRepository()
+        val settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) }
         val geoStarted = CompletableDeferred<Unit>()
         val geoGate = CompletableDeferred<Unit>()
         val provider = GatedSourceProvider().apply {
@@ -193,7 +194,7 @@ class RealtimeRepositorySourceGenerationTest {
 
     @Test
     fun resolveCityByLocation_failsWhenSourceSwitchesDuringPlatformGeocoderError() = runBlocking {
-        val settings = FakeSettingsRepository()
+        val settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) }
         val geoStarted = CompletableDeferred<Unit>()
         val geoGate = CompletableDeferred<Unit>()
         val provider = GatedSourceProvider().apply {
@@ -232,7 +233,7 @@ class RealtimeRepositorySourceGenerationTest {
         }
         val repo = DefaultRealtimeRepository(
             coordinator = TransitProviderCoordinator(provider),
-            settings = FakeSettingsRepository(),
+            settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) },
             favoritesRepository = FakeFavoritesRepository(),
             searchHistory = FakeSearchHistoryRepository(),
             userLocation = { null },
@@ -248,7 +249,7 @@ class RealtimeRepositorySourceGenerationTest {
 
     @Test
     fun resolveCityByLocation_failsWhenSourceSwitchesDuringGetSupportedCities() = runBlocking {
-        val settings = FakeSettingsRepository()
+        val settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) }
         val citiesStarted = CompletableDeferred<Unit>()
         val citiesGate = CompletableDeferred<Unit>()
         val provider = GatedSourceProvider().apply {
@@ -279,7 +280,7 @@ class RealtimeRepositorySourceGenerationTest {
 
     @Test
     fun unreachableCities_returnsEmptySetWhenSourceSwitchesMidProbe() = runBlocking {
-        val settings = FakeSettingsRepository()
+        val settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) }
         val probeStarted = CompletableDeferred<Unit>()
         val probeGate = CompletableDeferred<Unit>()
         val shanghai = TransitCity(cityId = "034", cityName = "上海", province = "上海")
@@ -320,7 +321,7 @@ class RealtimeRepositorySourceGenerationTest {
 
     @Test
     fun refreshFavoritesRealtime_failsWhenSourceSwitchesDuringTimetableFallback() = runBlocking {
-        val settings = FakeSettingsRepository()
+        val settings = FakeSettingsRepository().apply { setEngineMode(EngineMode.CUSTOM) }
         val timetableStarted = CompletableDeferred<Unit>()
         val timetableGate = CompletableDeferred<Unit>()
         val provider = GatedSourceProvider().apply {

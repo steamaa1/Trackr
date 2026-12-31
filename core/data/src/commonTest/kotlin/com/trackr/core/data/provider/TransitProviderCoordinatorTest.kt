@@ -36,7 +36,7 @@ class TransitProviderCoordinatorTest {
     @Test
     fun noProvider_citiesEmpty_searchFails() = runTest {
         val coordinator = TransitProviderCoordinator(emptyMap())
-        assertTrue(coordinator.getSupportedCities().isEmpty())
+        assertTrue(coordinator.getSupportedCities(mode = EngineMode.CUSTOM).isEmpty())
         assertTrue(coordinator.getNearbyStops(city, 31.2, 121.4).isEmpty())
         assertNull(coordinator.resolveCityByLocation(31.2, 121.4))
         assertFailsWith<IllegalStateException> { coordinator.search(city, "1") }
@@ -69,7 +69,7 @@ class TransitProviderCoordinatorTest {
                 TransitCity(cityId = "", cityName = "北流", mygolbsCityCode = "450981")
             )
         }
-        val cities = TransitProviderCoordinator(provider).getSupportedCities()
+        val cities = TransitProviderCoordinator(provider).getSupportedCities(mode = EngineMode.CUSTOM)
 
         assertEquals(listOf("玉林", "北流"), cities.map { it.cityName })
         assertEquals("广西", cities[1].province)
@@ -84,7 +84,7 @@ class TransitProviderCoordinatorTest {
                 TransitCity(cityId = "bl-dup", cityName = "北流市", mygolbsCityCode = "450981")
             )
         }
-        val cities = TransitProviderCoordinator(provider).getSupportedCities()
+        val cities = TransitProviderCoordinator(provider).getSupportedCities(mode = EngineMode.CUSTOM)
 
         assertEquals(1, cities.size, "同一标准 adcode 去重")
         assertEquals("北流", cities.single().cityName)
@@ -99,13 +99,13 @@ class TransitProviderCoordinatorTest {
             cities = listOf(TransitCity(cityId = "a", cityName = "上海"))
         }
         val coordinator = TransitProviderCoordinator(provider)
-        assertEquals("a", coordinator.getSupportedCities().single().cityId)
+        assertEquals("a", coordinator.getSupportedCities(mode = EngineMode.CUSTOM).single().cityId)
 
         provider.cities = listOf(TransitCity(cityId = "b", cityName = "上海"))
-        assertEquals("a", coordinator.getSupportedCities().single().cityId, "同一数据源走缓存")
+        assertEquals("a", coordinator.getSupportedCities(mode = EngineMode.CUSTOM).single().cityId, "同一数据源走缓存")
 
         provider.cacheKeyValue = "https://b.test"
-        assertEquals("b", coordinator.getSupportedCities().single().cityId, "换了数据源要重拉")
+        assertEquals("b", coordinator.getSupportedCities(mode = EngineMode.CUSTOM).single().cityId, "换了数据源要重拉")
     }
 
     @Test
@@ -182,7 +182,7 @@ class TransitProviderCoordinatorTest {
     fun providerFailure_nearbyAndCitiesFallBackToEmpty() = runTest {
         val provider = FakeProvider().apply { fail = true }
         val coordinator = TransitProviderCoordinator(provider)
-        assertTrue(coordinator.getSupportedCities().isEmpty())
+        assertTrue(coordinator.getSupportedCities(mode = EngineMode.CUSTOM).isEmpty())
         assertTrue(coordinator.getNearbyStops(city, 31.2, 121.4).isEmpty())
         assertTrue(coordinator.listAllLines(city).isEmpty())
         assertTrue(coordinator.unreachableCities(listOf(city)).isEmpty())
@@ -233,8 +233,8 @@ class TransitProviderCoordinatorTest {
 
     private class FakeProvider(
         override val sourceType: DataSourceType = DataSourceType.CUSTOM
-        @Volatile var cacheKeyValue = ""
     ) : ITransitProvider {
+        @Volatile var cacheKeyValue = ""
         override val cacheKey: String get() = cacheKeyValue
         var cities: List<TransitCity> = emptyList()
         var onGetSupportedCities: (suspend () -> List<TransitCity>)? = null
