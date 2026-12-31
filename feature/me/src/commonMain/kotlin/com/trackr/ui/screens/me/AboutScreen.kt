@@ -195,7 +195,7 @@ fun AboutScreen(
 
                     LinkRow(
                         title = "GitHub",
-                        value = "5151561/Trackr",
+                        value = PROJECT_REPOSITORY,
                         onClick = { uriHandler.openUri(PROJECT_URL) }
                     )
 

@@ -11,7 +11,7 @@ body:
         >
         > Trackr 仅为开源客户端工具，**不内置、不提供、也不维护任何数据源**。在 Issue 区伸手要数据源或分享第三方源会给项目作者带来直接的法律风险，**此类 Issue 将被直接关闭并锁定**，感谢理解。
         >
-        > 如需了解如何自行接入数据源，请查阅 [README · 接入数据源](https://github.com/5151561/Trackr/blob/main/README.md#-%E6%8E%A5%E5%85%A5%E6%95%B0%E6%8D%AE%E6%BA%90)、[本地 JSON 规则规范](https://github.com/5151561/Trackr/blob/main/docs/rule-schema-v1.md) 或 [标准数据源协议](https://github.com/5151561/Trackr/blob/main/docs/provider-api.md)。
+        > 如需了解如何自行接入数据源，请查阅 [README · 接入数据源](https://github.com/steamaa1/Trackr/blob/main/README.md#-%E6%8E%A5%E5%85%A5%E6%95%B0%E6%8D%AE%E6%BA%90)、[本地 JSON 规则规范](https://github.com/steamaa1/Trackr/blob/main/docs/rule-schema-v1.md) 或 [标准数据源协议](https://github.com/steamaa1/Trackr/blob/main/docs/provider-api.md)。
 
   - type: checkboxes
     id: disclaimer

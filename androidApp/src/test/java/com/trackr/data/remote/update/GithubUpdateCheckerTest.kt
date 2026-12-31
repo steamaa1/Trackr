@@ -423,6 +423,13 @@ class GithubUpdateCheckerTest {
     """.trimIndent()
 
     @Test
+    fun defaultEndpointsPointToThisProjectRepository() {
+        assertTrue(GithubUpdateChecker.DEFAULT_ENDPOINTS.isNotEmpty())
+        assertTrue(GithubUpdateChecker.DEFAULT_ENDPOINTS.all { it.contains("steamaa1/Trackr/update-v2/") })
+        assertTrue(GithubUpdateChecker.BETA_ENDPOINTS.all { it.contains("steamaa1/Trackr/update-v2/") })
+    }
+
+    @Test
     fun isAllowedDownloadUrl_validatesSchemeAndHost() {
         assertTrue(GithubUpdateChecker.isAllowedDownloadUrl("https://github.com/5151561/Trackr/releases"))
         assertTrue(GithubUpdateChecker.isAllowedDownloadUrl("https://objects.githubusercontent.com/a/b.apk"))

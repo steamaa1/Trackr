@@ -12,7 +12,7 @@
     <string name="me_about_telegram_channel">Telegram 频道</string>
     <string name="me_about_license">开源协议</string>
     <string name="me_about_data_title">数据声明</string>
-    <string name="me_about_data_body">公交实时数据来源于公开网络接口，仅供出行参考。</string>
+    <string name="me_about_data_body">本项目默认内置上游车来了、掌上公交数据源地址，由第三方公开接口提供，仅供出行参考；请遵守数据提供方的服务条款，勿在国内平台宣传本项目。</string>
     <string name="me_about_check_update">检查新版本</string>
     <string name="me_about_beta_updates">接收测试版</string>
     <string name="me_about_beta_updates_desc">关闭后需等下一正式版发布才能切回</string>

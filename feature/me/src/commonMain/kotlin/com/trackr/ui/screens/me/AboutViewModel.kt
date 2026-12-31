@@ -64,8 +64,11 @@ sealed interface AboutEvent {
     data object ResumeInstall : AboutEvent
 }
 
-/** 项目主页 */
-const val PROJECT_URL: String = "https://github.com/5151561/Trackr"
+/** 本项目主页 */
+const val PROJECT_URL: String = "https://github.com/steamaa1/Trackr"
+
+/** 关于页展示的项目仓库 */
+const val PROJECT_REPOSITORY: String = "steamaa1/Trackr"
 
 /** Telegram 个人频道 */
 const val TELEGRAM_CHANNEL_URL: String = "https://t.me/w5151561"

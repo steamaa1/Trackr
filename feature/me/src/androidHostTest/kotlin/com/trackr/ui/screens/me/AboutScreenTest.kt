@@ -25,6 +25,31 @@ class AboutScreenTest {
     val composeTestRule = createComposeRule()
 
     @Test
+    fun showsProjectGitHubLink_opensForkUrl() {
+        val opened = mutableListOf<String>()
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(
+                LocalUriHandler provides object : UriHandler {
+                    override fun openUri(uri: String) {
+                        opened += uri
+                    }
+                }
+            ) {
+                TrackrTheme {
+                    AboutScreen(
+                        state = AboutUiState(versionName = "0.2.5-beta.3", canCheckUpdates = true),
+                        onEvent = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("steamaa1/Trackr").assertIsDisplayed().performClick()
+        assertEquals(listOf("https://github.com/steamaa1/Trackr"), opened)
+    }
+
+    @Test
     fun showsTelegramChannelWithoutGroup_opensExpectedUrl_andHidesLiveUpdateNote() {
         val opened = mutableListOf<String>()
         val uriHandler = object : UriHandler {

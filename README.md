@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/5151561/Trackr/releases/latest">
-    <img src="https://img.shields.io/github/v/release/5151561/Trackr?label=Release&color=006874&logo=github&style=flat" alt="Release" />
+  <a href="https://github.com/steamaa1/Trackr/releases/latest">
+    <img src="https://img.shields.io/github/v/release/steamaa1/Trackr?label=Release&color=006874&logo=github&style=flat" alt="Release" />
   </a>
   <a href="https://developer.android.com">
     <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?style=flat&logo=android&logoColor=white" alt="Android" />
@@ -27,6 +27,9 @@
 </p>
 
 </div>
+
+> [!WARNING]
+> 本项目已内置上游的数据源地址（车来了、掌上公交），请勿在国内平台宣传、推广或分发本项目及安装包。
 
 ---
 
@@ -270,7 +273,7 @@ AMAP_WEB_KEY=你的 Web 服务 Key
 **注册 Key 时填什么**
 
 - 包名：`com.github.u5151561.trackr`（debug 和 release 相同）。
-- SHA-1：在路线规划页点「诊断信息」可以直接复制当前安装包的包名和签名 SHA-1。GitHub Release 分发的 APK 使用固定签名（自 `v0.2.1` 起新签名 SHA-1 为 `73:75:16:08:9B:D4:5A:4A:14:A6:87:35:0B:A3:21:FD:D7:75:89:6A`），所有使用官方包的人共用同一组包名 + SHA-1；自行从源码编译时签名不同，需按自己构建的 SHA-1 注册对应的 Key。
+- SHA-1：在路线规划页点「诊断信息」可以直接复制当前安装包的包名和签名 SHA-1。本项目的 GitHub Release APK 使用新仓库配置的固定 release 签名；自行从源码编译时签名不同，需按自己构建的 SHA-1 注册对应的 Key。
 
 ### 初始化顺序
 

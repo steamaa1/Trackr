@@ -62,9 +62,9 @@ jobs:
               'Trackr 仅为开源客户端工具，**不内置、不提供、也不维护任何实时公交数据源**。在公开 Issue 区索要或分享第三方数据源会给项目作者带来直接的法律风险，因此本 Issue 已被自动关闭并锁定，感谢理解。',
               '',
               '如需了解如何接入自有或合法授权的数据源，请查阅项目文档：',
-              '- [README · 接入数据源](https://github.com/5151561/Trackr/blob/main/README.md#-%E6%8E%A5%E5%85%A5%E6%95%B0%E6%8D%AE%E6%BA%90)',
-              '- [本地 JSON 规则规范（Schema v1）](https://github.com/5151561/Trackr/blob/main/docs/rule-schema-v1.md)',
-              '- [标准数据源协议规范（v1）](https://github.com/5151561/Trackr/blob/main/docs/provider-api.md)',
+              '- [README · 接入数据源](https://github.com/steamaa1/Trackr/blob/main/README.md#-%E6%8E%A5%E5%85%A5%E6%95%B0%E6%8D%AE%E6%BA%90)',
+              '- [本地 JSON 规则规范（Schema v1）](https://github.com/steamaa1/Trackr/blob/main/docs/rule-schema-v1.md)',
+              '- [标准数据源协议规范（v1）](https://github.com/steamaa1/Trackr/blob/main/docs/provider-api.md)',
               '',
               '<sub>如果是误判（你的反馈仅涉及应用本身 Bug 或功能建议，不涉及索要/分享数据源），请重新提交 Issue 并避免使用索要数据源相关措辞。</sub>',
             ].join('\n');
