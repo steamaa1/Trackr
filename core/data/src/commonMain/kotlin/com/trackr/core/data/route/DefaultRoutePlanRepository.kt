@@ -13,6 +13,7 @@ import com.trackr.core.model.AmapTipItem
 import com.trackr.core.model.AmapTransitSchemeResult
 import com.trackr.core.model.BusStop
 import com.trackr.core.model.CandidateLine
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.GeoPoint
 import com.trackr.core.model.GroupCategory
 import com.trackr.core.model.NearbyStop

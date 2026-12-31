@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.trackr.core.designsystem.theme.TrackrTheme
+import com.trackr.core.model.EngineMode
 import com.trackr.core.model.UxProfile
 import com.trackr.core.model.VisualStyle
 import org.junit.Assert.assertEquals
