@@ -3,6 +3,11 @@ package com.trackr.ui.screens.me
 import com.trackr.core.domain.platform.BoardingTraceLog
 import com.trackr.core.domain.platform.LocationSource
 import com.trackr.core.model.EngineMode
+import com.trackr.core.model.TransitCodeProvider
+import com.trackr.core.model.CustomSourceMode
+import com.trackr.core.model.CustomSourceConfig
+import com.trackr.core.model.ThemeMode
+import com.trackr.core.model.RailMode
 import com.trackr.core.model.UiMode
 import com.trackr.core.model.dataSourceStatus
 import com.trackr.core.testing.FakeAmapKeyRepository
