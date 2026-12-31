@@ -37,6 +37,10 @@ class DeepLinkIntentsTest {
         lineName = "49路"
     )
     private val line49Stack = DeepLink.Stack(ScreenKey.Home, listOf(line49))
+    private val legacyLine49Stack = DeepLink.Stack(
+        ScreenKey.Home,
+        listOf(line49.copy(source = DataSourceType.MYGOLBS))
+    )
 
     private fun legacyLineIntent() = Intent(context, MainActivity::class.java).apply {
         putExtra("extra_city_id", "034")
@@ -60,7 +64,7 @@ class DeepLinkIntentsTest {
 
     @Test
     fun legacyLineExtras_stillOpenTheSameLine() {
-        assertEquals(line49Stack, DeepLinkIntents.parse(legacyLineIntent()))
+        assertEquals(legacyLine49Stack, DeepLinkIntents.parse(legacyLineIntent()))
     }
 
     @Test
