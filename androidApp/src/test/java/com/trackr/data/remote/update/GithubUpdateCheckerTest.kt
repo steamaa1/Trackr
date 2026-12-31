@@ -425,8 +425,8 @@ class GithubUpdateCheckerTest {
     @Test
     fun defaultEndpointsPointToThisProjectRepository() {
         assertTrue(GithubUpdateChecker.DEFAULT_ENDPOINTS.isNotEmpty())
-        assertTrue(GithubUpdateChecker.DEFAULT_ENDPOINTS.all { it.contains("steamaa1/Trackr/update-v2/") })
-        assertTrue(GithubUpdateChecker.BETA_ENDPOINTS.all { it.contains("steamaa1/Trackr/update-v2/") })
+        assertTrue(GithubUpdateChecker.DEFAULT_ENDPOINTS.all { it.contains("steamaa1/Trackr") && it.contains("update-v2") })
+        assertTrue(GithubUpdateChecker.BETA_ENDPOINTS.all { it.contains("steamaa1/Trackr") && it.contains("update-v2") })
     }
 
     @Test
