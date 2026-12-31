@@ -838,7 +838,7 @@ class LiveProgressNotifier(
          * 「乘车码」按钮在 [NotificationAction] 里的标识。按钮当前发的是 `trackr://transit-code` 链接，
          * 这个 action 仅保留用于兼容已发出的旧版通知（`DeepLinkIntents` 仍识别它）。
          */
-        const val ACTION_OPEN_TRANSIT_CODE = "com.github.u5151561.trackr.action.OPEN_TRANSIT_CODE"
+        const val ACTION_OPEN_TRANSIT_CODE = "com.github.steamaa1.trackr.action.OPEN_TRANSIT_CODE"
     }
 }
 

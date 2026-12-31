@@ -37,7 +37,7 @@ android {
     namespace = "com.trackr"
 
     defaultConfig {
-        applicationId = "com.github.u5151561.trackr"
+        applicationId = "com.github.steamaa1.trackr"
         versionCode = 29
         versionName = "0.2.5-beta.3"
 
@@ -231,8 +231,8 @@ tasks.register("amapKeyStatus") {
             |  AMAP_WEB_KEY              : ${state(amapWebServiceKey)}
             |
             |包名（提交到高德开放平台时填写）
-            |  debug   : com.github.u5151561.trackr.debug
-            |  release : com.github.u5151561.trackr
+            |  debug   : com.github.steamaa1.trackr.debug
+            |  release : com.github.steamaa1.trackr
             |
             |debug / release 包名不同，请分别配置匹配包名和签名 SHA-1 的 Android Key。
             |签名 SHA-1 可在 App 内「配置 Key」弹窗一键复制。

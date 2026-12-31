@@ -1,12 +1,12 @@
 #!/bin/bash
 # 从前台 Trackr 首页开始。只部署测试 APK，不安装或清空被测应用。
-# 可通过 TARGET_PKG 指定被测包名（默认 com.github.u5151561.trackr.debug，正式/benchmarkRelease 为 com.github.u5151561.trackr）。
+# 可通过 TARGET_PKG 指定被测包名（默认 com.github.steamaa1.trackr.debug，正式/benchmarkRelease 为 com.github.steamaa1.trackr）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 line=${1:?Usage: scripts/motion-probe.sh LINE [rounds] [scroll,line,line_expired,panel]}
 rounds=${2:-5}
 scenarios=${3:-scroll,line,panel}
-target_pkg=${TARGET_PKG:-com.github.u5151561.trackr.debug}
+target_pkg=${TARGET_PKG:-com.github.steamaa1.trackr.debug}
 [[ $rounds =~ ^([1-9]|[1-4][0-9]|50)$ && $scenarios =~ ^(scroll|line|line_expired|panel)(,(scroll|line|line_expired|panel))*$ ]] || exit 2
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then
     ./gradlew -q :baselineprofile:assembleBenchmarkRelease

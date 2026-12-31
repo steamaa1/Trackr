@@ -26,7 +26,7 @@ xcodebuild -workspace iosApp/Trackr.xcworkspace -scheme Trackr \
 
 ```sh
 xcrun simctl install booted iosApp/DerivedData/Build/Products/Debug-iphonesimulator/Trackr.app
-xcrun simctl launch booted com.github.u5151561.trackr
+xcrun simctl launch booted com.github.steamaa1.trackr
 ```
 
 真机需在 Xcode 的 Signing & Capabilities 里设置自己的 Team；不要把个人签名配置提交到仓库。当前 deployment target 为 iOS 17.0，低版本兼容性需要另行真机验证。

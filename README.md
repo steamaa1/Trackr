@@ -272,7 +272,7 @@ AMAP_WEB_KEY=你的 Web 服务 Key
 
 **注册 Key 时填什么**
 
-- 包名：`com.github.u5151561.trackr`（debug 和 release 相同）。
+- 包名：`com.github.steamaa1.trackr`（debug 和 release 相同）。
 - SHA-1：在路线规划页点「诊断信息」可以直接复制当前安装包的包名和签名 SHA-1。本项目的 GitHub Release APK 使用新仓库配置的固定 release 签名；自行从源码编译时签名不同，需按自己构建的 SHA-1 注册对应的 Key。
 
 ### 初始化顺序

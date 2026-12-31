@@ -15,7 +15,7 @@ if [[ ! -f $file && $file != */* ]]; then file="$root/local-rules/${file%.json}.
 if [[ ! -f $file || ! -s $file ]]; then echo "找不到规则或文件为空: $file" >&2; exit 2; fi
 if (( $(wc -c < "$file") > 262144 )); then echo '规则超过 256 KB' >&2; exit 2; fi
 
-pkg=com.github.u5151561.trackr.debug
+pkg=com.github.steamaa1.trackr.debug
 id=$(uuidgen | tr -d '-' | tr 'A-F' 'a-f')
 remote=cache/import-$id.json
 adb get-state >/dev/null
