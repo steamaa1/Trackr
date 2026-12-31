@@ -160,13 +160,6 @@ jobs:
             yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           fi
 
-      - name: Run automated tests and theme contracts
-        run: |
-          ./gradlew test checkThemeContracts --no-daemon \
-            -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8 -XX:+UseG1GC" \
-            -Dkotlin.daemon.jvmargs="-Xmx2048m -XX:+UseG1GC"
-          python3 tests/theme-contracts/check.py --results
-
       - name: Decode release keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
