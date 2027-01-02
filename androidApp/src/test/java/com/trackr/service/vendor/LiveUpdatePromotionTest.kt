@@ -116,8 +116,11 @@ class LiveUpdatePromotionTest {
         )
 
         val notification = liveNotifier.buildNotification(context, state)
-        // 染色通知的前景/背景由系统按 notification.color 推算，不给颜色系统自己挑就会出浅底浅字（issue #31）
-        assertEquals(LiveProgressNotifier.COLOR_ACCENT, notification.color)
+        // 染色通知的前景/背景由系统按 notification.color 推算，不给颜色系统自己挑就会出浅底浅字（issue #31）。
+        // 默认主题来源会随系统动态取色变化，因此这里验证可读对比度，而不是锁定某一个预设色。
+        org.junit.Assert.assertTrue(
+            androidx.core.graphics.ColorUtils.calculateContrast(android.graphics.Color.WHITE, notification.color) >= 4.5
+        )
     }
 
     @Test
