@@ -1,12 +1,18 @@
 package com.trackr.receiver
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import com.trackr.TrackrApp
+import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.model.ScheduledReminder
+import com.trackr.core.model.UiMode
+import com.trackr.core.model.UxProfile
 import com.trackr.data.repository.IScheduledReminderRepository
 import com.trackr.util.ReminderScheduleState
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -139,5 +145,32 @@ class BootCompletedReceiverTest {
         assertTrue(scheduleState.get("boot-orphan") == null)
         assertTrue(reminderRepository.getReminderById("boot-valid")!!.enabled)
         assertTrue(scheduleState.get("boot-valid")!! > System.currentTimeMillis())
+    }
+
+    @Test
+    fun testPackageReplaced_restoresMissingLauncherEntry() {
+        val pm = app.packageManager
+        val settings: SettingsRepository = GlobalContext.get().get()
+        settings.setUiMode(UiMode.Standard)
+        settings.setUxProfile(UxProfile.MaterialDefault)
+        listOf("com.trackr.Launcher", "com.trackr.MatrixLauncher").forEach { name ->
+            pm.setComponentEnabledSetting(
+                ComponentName(app, name),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+        }
+        assertEquals(0, pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName),
+            PackageManager.GET_META_DATA,
+        ).size)
+
+        receiver.onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+
+        val entry = pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName),
+            PackageManager.GET_META_DATA,
+        ).single().activityInfo
+        assertEquals("com.trackr.Launcher", entry.name)
     }
 }

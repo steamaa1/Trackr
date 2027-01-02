@@ -4,8 +4,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.trackr.LauncherIconSync
+import com.trackr.core.data.repository.SettingsRepository
+import com.trackr.core.designsystem.theme.ThemeResolver
 import com.trackr.core.domain.coroutines.suspendRunCatching
 import com.trackr.core.domain.platform.ReminderAlarms
+import com.trackr.core.model.IconPackStyle
 import com.trackr.data.repository.IRouteGroupRepository
 import com.trackr.data.repository.IScheduledReminderRepository
 import com.trackr.di.AppScopeQualifier
@@ -33,6 +37,13 @@ class BootCompletedReceiver : BroadcastReceiver(), KoinComponent {
         }
 
         Log.i(TAG, "Received $action, rescheduling reminders...")
+
+        // 从带颜色图标的版本升级，或从其它异常状态恢复时，旧的 activity-alias 可能已被显式停用；
+        // 开机/覆盖安装后重新启用当前图标包对应的桌面入口，避免应用没有启动入口。
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            restoreLauncherEntry(context)
+        }
+
         val reminders = reminderRepository.reminders.value
 
         // 开机/更新后：关机期间已错过的一次性提醒不再推到第二天，而是置为未启用
@@ -75,6 +86,18 @@ class BootCompletedReceiver : BroadcastReceiver(), KoinComponent {
                     pendingResult?.finish()
                 }
             }
+        }
+    }
+
+    private fun restoreLauncherEntry(context: Context) {
+        try {
+            val settings = getKoin().getOrNull<SettingsRepository>()
+            val pack = settings?.let {
+                ThemeResolver.resolve(it.uiMode.value, it.uxProfile.value).iconPack
+            } ?: IconPackStyle.LineVector
+            LauncherIconSync(context).applyIcon(pack)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "恢复桌面入口失败", e)
         }
     }
 

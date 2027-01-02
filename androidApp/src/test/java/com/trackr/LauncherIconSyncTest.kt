@@ -57,6 +57,27 @@ class LauncherIconSyncTest {
         verify("com.trackr.Launcher", R.mipmap.ic_launcher)
     }
 
+    @Test
+    fun reEnablesStandardEntryWhenOldVersionLeftAllAliasesDisabled() {
+        pm.setComponentEnabledSetting(
+            ComponentName(context, "com.trackr.Launcher"),
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP,
+        )
+        pm.setComponentEnabledSetting(
+            ComponentName(context, "com.trackr.MatrixLauncher"),
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP,
+        )
+        assertEquals(0, pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName),
+            PackageManager.GET_META_DATA,
+        ).size)
+
+        assertTrue(sync.applyIcon(IconPackStyle.LineVector))
+        assertEquals("com.trackr.Launcher", activeLauncherName())
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun observe_defersAliasSwitchUntilAppEntersBackground() = runTest {
