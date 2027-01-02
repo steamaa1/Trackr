@@ -2,7 +2,6 @@ package com.trackr.widget
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import androidx.datastore.preferences.core.toMutablePreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
