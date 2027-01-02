@@ -1,12 +1,12 @@
 {
-  "versionCode": 33,
-  "versionName": "0.3.1-fork",
+  "versionCode": 34,
+  "versionName": "0.3.1.1-fork",
   "minSupportedVersionCode": 1,
-  "changelog": "## 上游更新\n\n- 本版未合并新的上游提交，沿用 0.3.0-beta.1 的上游修复。\n\n## 本仓库更新\n\n- 小部件设置页改用应用主题和设计系统组件，统一分组、开关、输入框、选择弹窗与底部操作栏。\n- 启动器图标新增 6 套颜色变体，按系统动态色、预设色和自定义色映射到最接近的图标色板。\n- 点阵启动器图标的 monochrome 图层独立出来，修复 Android 13+ 主题图标取色使用彩色前景的问题。",
-  "downloadUrl": "https://github.com/steamaa1/Trackr/releases/tag/v0.3.1-fork",
+  "changelog": "## 上游更新\n\n- 本版未合并新的上游提交。\n\n## 本仓库更新\n\n- 移除启动器图标动态取色和颜色变体，恢复原有线性、点阵两套启动器图标。",
+  "downloadUrl": "https://github.com/steamaa1/Trackr/releases/tag/v0.3.1.1-fork",
   "downloadUrls": {
-    "arm64-v8a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.1-fork/trackr-0.3.1-fork-arm64-v8a.apk",
-    "armeabi-v7a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.1-fork/trackr-0.3.1-fork-armeabi-v7a.apk"
+    "arm64-v8a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.1.1-fork/trackr-0.3.1.1-fork-arm64-v8a.apk",
+    "armeabi-v7a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.1.1-fork/trackr-0.3.1.1-fork-armeabi-v7a.apk"
   },
   "publishTime": "2027-01-02",
   "forceUpdate": false
