@@ -66,6 +66,31 @@ import java.text.SimpleDateFormat
 import java.util.Date
 
 private val widgetJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+private val WidgetSnapshotKey = stringPreferencesKey("widget_snapshot_json")
+private val WidgetConfigMessageKey = stringPreferencesKey("widget_config_message")
+
+internal fun widgetSnapshotOf(preferences: Preferences): WidgetSnapshot =
+    preferences[WidgetSnapshotKey]?.let { raw -> try { widgetJson.decodeFromString<WidgetSnapshot>(raw) } catch (_: Exception) { null } } ?: WidgetSnapshot()
+
+/** 旧版本 state 的三个 key -> 迁移到新快照；只用于升级后尚未刷新的短暂阶段。 */
+internal fun widgetLegacySnapshotOf(preferences: Preferences): WidgetSnapshot {
+    val favoriteId = preferences[stringPreferencesKey("favorite_id")] ?: return WidgetSnapshot()
+    return WidgetSnapshot(
+        favorites = listOf(
+            WidgetFavoriteSnapshot(
+                favoriteId = favoriteId,
+                etaText = preferences[stringPreferencesKey("eta_text")] ?: BusStopWidgetUpdater.ETA_LOADING,
+                progressPercent = preferences[androidx.datastore.preferences.core.intPreferencesKey("progress")] ?: 0,
+            )
+        ),
+        updatedAtMillis = preferences[androidx.datastore.preferences.core.longPreferencesKey("updated_at")] ?: 0L,
+    )
+}
+
+internal fun widgetConfiguredSnapshot(preferences: Preferences): WidgetSnapshot {
+    val current = widgetSnapshotOf(preferences)
+    return if (current.favorites.isEmpty() && current.updatedAtMillis == 0L) widgetLegacySnapshotOf(preferences) else current
+}
 
 /** 轻量调色板：Glance 不能读取 Compose 主题，这里只按应用深色模式和每个实例的外观选择。 */
 data class WidgetPalette(
@@ -124,8 +149,8 @@ open class BusStopWidget : GlanceAppWidget(), KoinComponent {
         provideContent {
             val favoriteList = updater.favorites.collectAsState().value
             val preferences = currentState<Preferences>()
-            val snapshot = preferences.configuredSnapshot()
-            val configMessage = preferences[KEY_CONFIG_MESSAGE]
+            val snapshot = widgetConfiguredSnapshot(preferences)
+            val configMessage = preferences[WidgetConfigMessageKey]
             val size = LocalSize.current
             val spec = widgetSizeSpec(size.width.value.toInt(), size.height.value.toInt())
             WidgetContent(
@@ -142,32 +167,6 @@ open class BusStopWidget : GlanceAppWidget(), KoinComponent {
     }
 
     companion object {
-        private val KEY_SNAPSHOT = stringPreferencesKey("widget_snapshot_json")
-        private val KEY_CONFIG_MESSAGE = stringPreferencesKey("widget_config_message")
-
-        internal fun Preferences.toSnapshot(): WidgetSnapshot =
-            this[KEY_SNAPSHOT]?.let { raw -> try { widgetJson.decodeFromString<WidgetSnapshot>(raw) } catch (_: Exception) { null } } ?: WidgetSnapshot()
-
-        /** 旧版本 state 的三个 key -> 迁移到新快照；只用于升级后尚未刷新的短暂阶段。 */
-        internal fun Preferences.legacySnapshot(): WidgetSnapshot {
-            val favoriteId = this[stringPreferencesKey("favorite_id")] ?: return WidgetSnapshot()
-            return WidgetSnapshot(
-                favorites = listOf(
-                    WidgetFavoriteSnapshot(
-                        favoriteId = favoriteId,
-                        etaText = this[stringPreferencesKey("eta_text")] ?: BusStopWidgetUpdater.ETA_LOADING,
-                        progressPercent = this[androidx.datastore.preferences.core.intPreferencesKey("progress")] ?: 0,
-                    )
-                ),
-                updatedAtMillis = this[androidx.datastore.preferences.core.longPreferencesKey("updated_at")] ?: 0L,
-            )
-        }
-
-        internal fun Preferences.configuredSnapshot(): WidgetSnapshot {
-            val current = toSnapshot()
-            return if (current.favorites.isEmpty() && current.updatedAtMillis == 0L) legacySnapshot() else current
-        }
-
         fun glanceIds(context: Context): List<GlanceId> =
             listOf(
                 BusStopWidgetProvider::class.java,
@@ -182,7 +181,7 @@ open class BusStopWidget : GlanceAppWidget(), KoinComponent {
             if (ids.isEmpty()) return
             val encoded = widgetJson.encodeToString(snapshot)
             ids.forEach { id ->
-                updateAppWidgetState(context, id) { preferences -> preferences[KEY_SNAPSHOT] = encoded }
+                updateAppWidgetState(context, id) { preferences -> preferences[WidgetSnapshotKey] = encoded }
             }
             // 分别按三个 provider 重画，避免把不同尺寸入口都归到旧类导致状态映射错位。
             BusStopWidget().updateAll(context)

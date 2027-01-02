@@ -34,7 +34,9 @@ class BusStopWidgetWorker(
         val previous = mutableMapOf<androidx.glance.GlanceId, WidgetSnapshot>()
         for (id in ids) {
             previous[id] = try {
-                BusStopWidget().getAppWidgetState<androidx.datastore.preferences.core.Preferences>(context, id).configuredSnapshot()
+                widgetConfiguredSnapshot(
+                    BusStopWidget().getAppWidgetState<androidx.datastore.preferences.core.Preferences>(context, id)
+                )
             } catch (_: Exception) {
                 WidgetSnapshot()
             }

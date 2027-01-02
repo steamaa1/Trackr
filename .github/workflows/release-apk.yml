@@ -23,7 +23,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-test:
+    uses: ./.github/workflows/ci-test.yml
+
   build-android-release:
+    needs: ci-test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source

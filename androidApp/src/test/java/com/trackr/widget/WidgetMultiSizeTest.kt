@@ -52,7 +52,7 @@ class WidgetMultiSizeTest {
         prefs[androidx.datastore.preferences.core.stringPreferencesKey("eta_text")] = "3 分钟"
         prefs[androidx.datastore.preferences.core.intPreferencesKey("progress")] = 60
         prefs[androidx.datastore.preferences.core.longPreferencesKey("updated_at")] = 1234L
-        val snapshot = prefs.legacySnapshot()
+        val snapshot = widgetLegacySnapshotOf(prefs)
         assertEquals("f1", snapshot.favorites.single().favoriteId)
         assertEquals("3 分钟", snapshot.favorites.single().etaText)
         assertEquals(1234L, snapshot.updatedAtMillis)
