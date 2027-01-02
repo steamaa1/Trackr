@@ -82,7 +82,6 @@ import com.trackr.feature.me.resources.me_about_open_download_page
 import com.trackr.feature.me.resources.me_about_open_install_settings
 import com.trackr.feature.me.resources.me_about_publish_time
 import com.trackr.feature.me.resources.me_about_remind_later
-import com.trackr.feature.me.resources.me_about_telegram_channel
 import com.trackr.feature.me.resources.me_about_title
 import com.trackr.feature.me.resources.me_about_up_to_date
 import com.trackr.feature.me.resources.me_about_version
@@ -200,9 +199,9 @@ fun AboutScreen(
                     )
 
                     LinkRow(
-                        title = stringResource(MeRes.string.me_about_telegram_channel),
-                        value = "@w5151561",
-                        onClick = { uriHandler.openUri(TELEGRAM_CHANNEL_URL) }
+                        title = "上游仓库",
+                        value = UPSTREAM_REPOSITORY,
+                        onClick = { uriHandler.openUri(UPSTREAM_URL) }
                     )
 
                     DottedDivider()

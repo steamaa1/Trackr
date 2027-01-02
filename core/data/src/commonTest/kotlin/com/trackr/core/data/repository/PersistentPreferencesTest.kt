@@ -65,6 +65,41 @@ class PersistentPreferencesTest {
     }
 
     @Test
+    fun supportedSystemThemeColors_defaultsToSystemWithoutOverwritingStoredChoice() = runTest {
+        val store = MemoryPreferencesStore()
+        val first = DefaultSettingsRepository.create(
+            store, SerialWriter(backgroundScope), store.load(),
+            com.trackr.core.domain.platform.SystemThemeColorSupport { true },
+        )
+        assertEquals(ThemeColorSource.System, first.themeColors.value.source)
+        first.flushWrites()
+
+        val reopened = DefaultSettingsRepository.create(store, SerialWriter(backgroundScope))
+        assertEquals(ThemeColorSource.System, reopened.themeColors.value.source)
+    }
+
+    @Test
+    fun explicitThemeChoice_isNotOverwrittenBySupportedSystemColor() = runTest {
+        val store = MemoryPreferencesStore(TransitLocalSnapshot(themeColorsJson = """{"source":"Custom","customRgb":1360906}"""))
+        val settings = DefaultSettingsRepository.create(
+            store, SerialWriter(backgroundScope), store.load(),
+            com.trackr.core.domain.platform.SystemThemeColorSupport { true },
+        )
+        assertEquals(ThemeColorSource.Custom, settings.themeColors.value.source)
+    }
+
+    @Test
+    fun unsupportedSystemThemeColors_usePresetFallback() = runTest {
+        val store = MemoryPreferencesStore()
+        val settings = DefaultSettingsRepository.create(
+            store, SerialWriter(backgroundScope), store.load(),
+            com.trackr.core.domain.platform.SystemThemeColorSupport { false },
+        )
+        assertEquals(ThemeColorSource.Preset, settings.themeColors.value.source)
+        assertEquals(ThemeSeed.Blue, settings.themeColors.value.preset)
+    }
+
+    @Test
     fun freshSettingsDefaultToBuiltInChelaile() = runTest {
         val settings = DefaultSettingsRepository.create(MemoryPreferencesStore(), SerialWriter(backgroundScope))
         assertEquals(EngineMode.CHELAILE, settings.engineMode.value)

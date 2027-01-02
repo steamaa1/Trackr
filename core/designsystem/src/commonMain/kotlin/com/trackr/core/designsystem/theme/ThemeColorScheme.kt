@@ -58,8 +58,13 @@ fun rememberThemeColorScheme(
 }
 
 fun themeColorScheme(colors: ThemeColors, dark: Boolean, system: SystemThemeColors?): ColorScheme =
-    if (colors.source == ThemeColorSource.System && colors.followSystem && system != null) {
-        if (dark) system.dark else system.light
+    if (colors.source == ThemeColorSource.System && colors.followSystem) {
+        if (system != null) {
+            if (dark) system.dark else system.light
+        } else {
+            // 系统不支持动态取色：退回默认预设色，不把系统来源误当成黑色或硬编码色。
+            generatedThemeColorScheme(themeSeedColor(colors, null), colors.style, dark)
+        }
     } else {
         generatedThemeColorScheme(themeSeedColor(colors, system), colors.style, dark)
     }

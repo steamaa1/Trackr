@@ -9,7 +9,6 @@
     <string name="me_app_name">追客</string>
     <string name="me_about_version_unknown">版本未知</string>
     <string name="me_about_version">版本 v%1$s</string>
-    <string name="me_about_telegram_channel">Telegram 频道</string>
     <string name="me_about_license">开源协议</string>
     <string name="me_about_data_title">数据声明</string>
     <string name="me_about_data_body">本项目默认内置上游车来了、掌上公交数据源地址，由第三方公开接口提供，仅供出行参考；请遵守数据提供方的服务条款，勿在国内平台宣传本项目。</string>

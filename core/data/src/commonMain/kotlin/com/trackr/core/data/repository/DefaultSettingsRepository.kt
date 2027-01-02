@@ -6,6 +6,7 @@ import com.trackr.core.data.local.TransitLocalStore
 import com.trackr.core.data.local.TransitPreferencesBatch
 import com.trackr.core.data.local.UxProfileCodec
 import com.trackr.core.data.theme.CustomColorThemeCodec
+import com.trackr.core.domain.platform.SystemThemeColorSupport
 import com.trackr.core.model.*
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -20,7 +21,8 @@ import kotlinx.serialization.json.Json
 class DefaultSettingsRepository private constructor(
     private val store: TransitLocalStore,
     private val writer: SerialWriter,
-    private val initial: TransitLocalSnapshot
+    private val initial: TransitLocalSnapshot,
+    private val systemColors: SystemThemeColorSupport? = null,
 ) : SettingsRepository {
     private enum class Field {
         CITY,
@@ -112,10 +114,19 @@ class DefaultSettingsRepository private constructor(
     private val _railMode = MutableStateFlow(RailMode.entries.firstOrNull { it.name == initial.railMode } ?: RailMode.Horizontal)
     override val railMode: StateFlow<RailMode> = _railMode.asStateFlow()
 
-    private val _themeColors = MutableStateFlow(
-        initial.themeColorsJson?.let { runCatching { json.decodeFromString<ThemeColors>(it).normalized() }.getOrNull() } ?: ThemeColors()
-    )
+    private val initialThemeColors = initial.themeColorsJson?.let {
+        runCatching { json.decodeFromString<ThemeColors>(it).normalized() }.getOrNull()
+    }
+    private val _themeColors = MutableStateFlow(initialThemeColors ?: ThemeColors())
+
     override val themeColors: StateFlow<ThemeColors> = _themeColors.asStateFlow()
+
+    /** 无可解析的配色配置且系统支持动态取色时，把默认来源定为系统并持久化；已有有效用户选择不覆盖。 */
+    init {
+        if (initialThemeColors == null && systemColors != null && systemColors.isSupported()) {
+            setThemeColors(_themeColors.value.copy(source = ThemeColorSource.System))
+        }
+    }
 
     private val _customColorThemes = MutableStateFlow(CustomColorThemeCodec.decodeLibrary(initial.customColorThemesJson))
     override val customColorThemes: StateFlow<CustomColorThemeLibrary> = _customColorThemes.asStateFlow()
@@ -405,7 +416,12 @@ class DefaultSettingsRepository private constructor(
         suspend fun create(store: TransitLocalStore, writer: SerialWriter): DefaultSettingsRepository =
             create(store, writer, store.load())
 
-        fun create(store: TransitLocalStore, writer: SerialWriter, initial: TransitLocalSnapshot): DefaultSettingsRepository =
-            DefaultSettingsRepository(store, writer, initial)
+        fun create(
+            store: TransitLocalStore,
+            writer: SerialWriter,
+            initial: TransitLocalSnapshot,
+            systemColors: SystemThemeColorSupport? = null,
+        ): DefaultSettingsRepository =
+            DefaultSettingsRepository(store, writer, initial, systemColors)
     }
 }

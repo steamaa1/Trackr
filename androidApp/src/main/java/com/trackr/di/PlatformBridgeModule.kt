@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import com.trackr.core.domain.platform.SystemThemeColorSupport
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import com.trackr.BuildConfig
@@ -71,6 +72,7 @@ val platformBridgeModule: Module = module {
     // 收藏分组一次性数据修复的版本号
     single<LocalMigrationFlags> { StoreMigrationFlags(get()) }
     factory { androidAppVersion(androidContext()) }
+    single<SystemThemeColorSupport> { SystemThemeColorSupport { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S } }
     // 构建时注入的高德 Key（和 StorageBackend 里给 AmapKeyRepository 的是同一组值）；「高德 Key」页判断「已配置」用
     single { AmapKeyDefaults(androidKey = BuildConfig.AMAP_ANDROID_KEY, webKey = BuildConfig.AMAP_WEB_KEY, hasAndroidMapSdk = true) }
 }

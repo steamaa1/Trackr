@@ -70,8 +70,11 @@ const val PROJECT_URL: String = "https://github.com/steamaa1/Trackr"
 /** 关于页展示的项目仓库 */
 const val PROJECT_REPOSITORY: String = "steamaa1/Trackr"
 
-/** Telegram 个人频道 */
-const val TELEGRAM_CHANNEL_URL: String = "https://t.me/w5151561"
+/** 上游仓库 */
+const val UPSTREAM_URL: String = "https://github.com/5151561/Trackr"
+
+/** 关于页展示的上游仓库 */
+const val UPSTREAM_REPOSITORY: String = "5151561/Trackr"
 
 /**
  * @param updateChecker 应用内更新检查；平台没有（iOS）时为 null，页面不显示「检查更新」

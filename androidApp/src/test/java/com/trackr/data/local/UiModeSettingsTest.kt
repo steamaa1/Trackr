@@ -5,6 +5,7 @@ import com.trackr.core.model.ThemeSeed
 import com.trackr.core.model.ThemeColorStyle
 import com.trackr.core.model.ThemeColorSource
 import com.trackr.core.model.ThemeColors
+import com.trackr.core.domain.platform.SystemThemeColorSupport
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -181,5 +182,18 @@ class UiModeSettingsTest {
         assertEquals(ThemeColors(), repo(open()).themeColors.value)
         context.getSharedPreferences("trackr_prefs", Context.MODE_PRIVATE).edit().putString("theme_colors", "{broken").commit()
         assertEquals(ThemeColors(), repo(open(forceLegacy = true)).themeColors.value)
+    }
+
+    @Test
+    fun supportedSystemThemeColorDefaultsToSystemOnFreshStore() = runBlocking {
+        val backend = open()
+        val first = DefaultSettingsRepository.create(
+            backend.transitStore,
+            SerialWriter(scope),
+            backend.transitStore.load(),
+            SystemThemeColorSupport { true },
+        )
+        assertEquals(ThemeColorSource.System, first.themeColors.value.source)
+        first.flushWrites()
     }
 }

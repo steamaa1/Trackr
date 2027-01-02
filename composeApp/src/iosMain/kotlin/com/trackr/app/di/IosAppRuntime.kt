@@ -71,7 +71,7 @@ internal class IosAppRuntime(val module: Module, val resolveFavorite: (String) -
                         val privateDir = prepareIosPrivateDirectory(root)
                         val store = RoomDataStoreTransitStore(db, createPreferencesDataStore("$root/datastore/trackr_settings.preferences_pb", scope))
                         val writer = SerialWriter(scope)
-                        val settings = DefaultSettingsRepository.create(store, writer)
+                        val settings = DefaultSettingsRepository.create(store, writer, store.load(), UnsupportedSystemThemeColorSupport)
                         val history = DefaultSearchHistoryRepository.create(store, writer)
                         val favorites = DefaultFavoritesRepository.create(RoomFavoritesStore(db))
                         val defaults = AmapKeyDefaults(hasAndroidMapSdk = false,
@@ -192,6 +192,7 @@ internal class IosAppRuntime(val module: Module, val resolveFavorite: (String) -
                             single<SystemSettingsLauncher> { IosSystemSettingsLauncher }
                             single<AppSigningInfo> { IosAppSigningInfo }
                             single<ExternalMapNavigator> { IosExternalMapNavigator }
+                            single<SystemThemeColorSupport> { UnsupportedSystemThemeColorSupport }
                             single { AppVersionInfo(
                                 (NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleVersion") as? String)?.toIntOrNull() ?: 1,
                                 NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: "0.1.0"

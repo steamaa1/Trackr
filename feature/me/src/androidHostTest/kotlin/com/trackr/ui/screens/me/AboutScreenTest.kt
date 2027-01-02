@@ -46,37 +46,24 @@ class AboutScreenTest {
         }
 
         composeTestRule.onNodeWithText("steamaa1/Trackr").assertIsDisplayed().performClick()
-        assertEquals(listOf("https://github.com/steamaa1/Trackr"), opened)
+        composeTestRule.onNodeWithText("5151561/Trackr").assertIsDisplayed().performClick()
+        assertEquals(listOf("https://github.com/steamaa1/Trackr", UPSTREAM_URL), opened)
     }
 
     @Test
-    fun showsTelegramChannelWithoutGroup_opensExpectedUrl_andHidesLiveUpdateNote() {
-        val opened = mutableListOf<String>()
-        val uriHandler = object : UriHandler {
-            override fun openUri(uri: String) {
-                opened += uri
-            }
-        }
-
+    fun hidesTelegramChannelAndLiveUpdateNote() {
         composeTestRule.setContent {
-            CompositionLocalProvider(LocalUriHandler provides uriHandler) {
-                TrackrTheme {
-                    AboutScreen(
-                        state = AboutUiState(versionName = "0.0.3", canCheckUpdates = true),
-                        onEvent = {}
-                    )
-                }
+            TrackrTheme {
+                AboutScreen(
+                    state = AboutUiState(versionName = "0.0.3", canCheckUpdates = true),
+                    onEvent = {}
+                )
             }
         }
 
         composeTestRule.onNodeWithText("Telegram 群组").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Telegram 频道").assertIsDisplayed()
-        composeTestRule.onNodeWithText("@w5151561").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Telegram 频道").assertDoesNotExist()
+        composeTestRule.onNodeWithText("@w5151561").assertDoesNotExist()
         composeTestRule.onNodeWithText("实时活动通知").assertDoesNotExist()
-
-        assertEquals(
-            listOf(TELEGRAM_CHANNEL_URL),
-            opened
-        )
     }
 }

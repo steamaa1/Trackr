@@ -14,7 +14,8 @@ def main():
     repo = os.environ.get("GITHUB_REPOSITORY", "steamaa1/Trackr")
     release_body = os.environ.get("RELEASE_BODY", "").strip()
 
-    # 版本名称：如果 tag 为形如 v0.0.3，则去掉前导 v
+    # 版本名称：如果 tag 为形如 v0.0.3，则去掉前导 v。
+    # 版本号跟随上游基础版本并追加无空格后缀（-up / -fork）；Git tag、versionName 与 APK 文件名保持一致。
     version_name = tag.lstrip("v") if tag else "0.0.1"
 
     # 从 androidApp/build.gradle.kts 中解析 versionCode 与 versionName（若 tag 未指定）
@@ -45,9 +46,11 @@ def main():
             changelog = f"发布版本 {tag or version_name}"
 
     # 版本比较只看 versionCode：每个测试版、以及之后的正式版，versionCode 都要比上一个发出去的大。
-    # 带后缀的 tag（v0.1.13-beta.1、v0.2.0-rc.1）是测试版：只写 update-beta.json，
+    # 带测试版标识的 tag（v0.1.13-beta.1、v0.2.0-rc.1）只写 update-beta.json，
     # 打开「接收测试版」的 App 才会去读；没打开的和旧版本 App 只读 update.json，看不到测试版。
-    is_beta = "-" in version_name
+    # 去掉 -up / -fork 发布后缀再判断，避免把稳定版 0.3.0-up 误判成测试版。
+    base_version = re.sub(r"-(up|fork)$", "", version_name)
+    is_beta = "-" in base_version
     out_dir = os.environ.get("OUTPUT_DIR", "update-branch")
     out_files = ["update-beta.json"] if is_beta else ["update.json", "version.json"]
     out_json_path = os.path.join(out_dir, out_files[0])

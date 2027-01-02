@@ -16,5 +16,15 @@ interface MapSdkInitializer {
     fun initialize(userAndroidKey: String?)
 }
 
+/** 系统是否支持 Material 动态取色（Android 12+；iOS 暂不支持） */
+fun interface SystemThemeColorSupport {
+    fun isSupported(): Boolean
+}
+
+/** 不支持系统动态取色的平台 / 测试默认实现 */
+object UnsupportedSystemThemeColorSupport : SystemThemeColorSupport {
+    override fun isSupported(): Boolean = false
+}
+
 /** 当前安装包的版本号（关于页「检查更新」比较用） */
 data class AppVersionInfo(val code: Int, val name: String)

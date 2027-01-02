@@ -33,6 +33,20 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Verify release notes sections
+        if: github.event_name == 'release'
+        env:
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          if ! grep -q '上游更新' <<< "$RELEASE_BODY"; then
+            echo "::error::Release notes must include an '上游更新' section."
+            exit 1
+          fi
+          if ! grep -q '本仓库更新' <<< "$RELEASE_BODY"; then
+            echo "::error::Release notes must include a '本仓库更新' section."
+            exit 1
+          fi
+
       - name: Verify release tag matches versionName
         env:
           EVENT_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
@@ -80,6 +94,9 @@ jobs:
           echo "version_code=$GRADLE_VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "Current $GRADLE_FILE versionCode=$GRADLE_VERSION_CODE"
 
+          # Fork tags may append `-up` / `-fork`; GitHub's lexical reverse-tag
+          # ordering does not match SemVer when one base version has multiple suffixes.
+          # Only tags matching this regex participate in versionCode comparison.
           SEMVER_TAG_REGEX='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 
           CURRENT_TAG=""
@@ -94,23 +111,11 @@ jobs:
             done < <(git -c versionsort.suffix=- tag --points-at HEAD 'v*' --sort=-v:refname)
           fi
 
-          FOUND_CURRENT=false
-          if [ -z "$CURRENT_TAG" ] || ! [[ "$CURRENT_TAG" =~ $SEMVER_TAG_REGEX ]]; then
-            FOUND_CURRENT=true
-          fi
-
           PREV_TAG=""
           PREV_VERSION_CODE=""
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
             [[ "$tag" =~ $SEMVER_TAG_REGEX ]] || continue
-
-            if [ "$FOUND_CURRENT" = false ]; then
-              if [ "$tag" = "$CURRENT_TAG" ]; then
-                FOUND_CURRENT=true
-              fi
-              continue
-            fi
 
             if [ -n "$CURRENT_TAG" ] && [ "$tag" = "$CURRENT_TAG" ]; then
               continue
@@ -127,9 +132,12 @@ jobs:
               continue
             fi
 
-            PREV_TAG="$tag"
-            PREV_VERSION_CODE="$CANDIDATE_CODE"
-            break
+            # Tag name sorting is not chronological when -up / -fork tags coexist.
+            # Compare against the highest versionCode among all other release tags.
+            if [ -z "$PREV_VERSION_CODE" ] || [ "$CANDIDATE_CODE" -gt "$PREV_VERSION_CODE" ]; then
+              PREV_TAG="$tag"
+              PREV_VERSION_CODE="$CANDIDATE_CODE"
+            fi
           done < <(git -c versionsort.suffix=- tag -l 'v*' --sort=-v:refname)
 
           if [ -z "$PREV_TAG" ]; then

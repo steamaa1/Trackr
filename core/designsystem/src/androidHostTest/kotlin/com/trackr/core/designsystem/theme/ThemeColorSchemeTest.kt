@@ -57,6 +57,7 @@ class ThemeColorSchemeTest {
         }
         rule.waitForIdle()
         assertNull(supported)
+        // 系统不支持动态取色时，系统来源退回保存的预设色（这里是 Teal），不把系统来源当成黑色。
         assertEquals(generatedThemeColorScheme(Color(0xFF00796B), ThemeColorStyle.TonalSpot, false).primary, actual)
     }
 }
