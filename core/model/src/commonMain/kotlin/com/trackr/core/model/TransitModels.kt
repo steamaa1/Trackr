@@ -43,12 +43,12 @@ enum class EngineMode(val displayName: String, val shortLabel: String) {
         /**
          * 读取已存配置时的初始模式：
          * - 存过内置模式或未启用：直接沿用；
-         * - 其他情况（自定义、空或认不出）：有自建配置记录（含停用后的空记录）就是自定义，否则新安装默认车来了。
+         * - 其他情况（自定义、空或认不出）：有自建配置记录（含停用后的空记录）就是自定义，否则新安装默认掌上公交。
          */
         fun resolveStored(storedName: String?, hasCustomSourceRecord: Boolean): EngineMode {
             val stored = entries.firstOrNull { it.name == storedName }
             if (stored == CHELAILE || stored == MYGOLBS || stored == NONE) return stored
-            return if (hasCustomSourceRecord) CUSTOM else CHELAILE
+            return if (hasCustomSourceRecord) CUSTOM else MYGOLBS
         }
     }
 }

@@ -9,9 +9,9 @@ class DataSourceSelectionTest {
 
     @Test
     fun storedModeFallsBackToBuiltInUnlessThereIsACustomSourceRecord() {
-        assertEquals(EngineMode.CHELAILE, EngineMode.resolveStored(null, hasCustomSourceRecord = false))
-        assertEquals(EngineMode.CHELAILE, EngineMode.resolveStored("CUSTOM", hasCustomSourceRecord = false))
-        assertEquals(EngineMode.CHELAILE, EngineMode.resolveStored("UNKNOWN", hasCustomSourceRecord = false))
+        assertEquals(EngineMode.MYGOLBS, EngineMode.resolveStored(null, hasCustomSourceRecord = false))
+        assertEquals(EngineMode.MYGOLBS, EngineMode.resolveStored("CUSTOM", hasCustomSourceRecord = false))
+        assertEquals(EngineMode.MYGOLBS, EngineMode.resolveStored("UNKNOWN", hasCustomSourceRecord = false))
         assertEquals(EngineMode.CUSTOM, EngineMode.resolveStored(null, hasCustomSourceRecord = true))
         assertEquals(EngineMode.CUSTOM, EngineMode.resolveStored("CUSTOM", hasCustomSourceRecord = true))
         assertEquals(EngineMode.MYGOLBS, EngineMode.resolveStored("MYGOLBS", hasCustomSourceRecord = false))

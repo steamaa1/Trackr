@@ -155,9 +155,9 @@ class MeViewModelTest {
     @Test
     fun dataSource_rowFollowsSettings() = runTest(main.dispatcher) {
         val viewModel = createViewModel()
-        // 新安装默认使用内置车来了
-        assertEquals(EngineMode.CHELAILE, viewModel.uiState.value.engineMode)
-        assertEquals("车来了", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
+        // 新安装默认使用内置掌上公交
+        assertEquals(EngineMode.MYGOLBS, viewModel.uiState.value.engineMode)
+        assertEquals("掌上公交", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
 
         // 数据源在「数据源」子页改，「我的」那一行跟着设置走
         val config = CustomSourceConfig(baseUrl = "https://my-source.test/trackr", token = "t")
@@ -179,9 +179,9 @@ class MeViewModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals("规则：示例开放公交", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
 
-        settings.setEngineMode(EngineMode.MYGOLBS)
+        settings.setEngineMode(EngineMode.CHELAILE)
         testScheduler.advanceUntilIdle()
-        assertEquals("掌上公交", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
+        assertEquals("车来了", dataSourceStatus(viewModel.uiState.value.engineMode, viewModel.uiState.value.customSource).label)
 
         settings.setEngineMode(EngineMode.NONE)
         testScheduler.advanceUntilIdle()

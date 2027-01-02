@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
  */
 data class MeUiState(
     /** 当前数据源模式：内置车来了 / 掌上公交、自建或未启用 */
-    val engineMode: EngineMode = EngineMode.CHELAILE,
+    val engineMode: EngineMode = EngineMode.MYGOLBS,
     /** 用户自行接入的数据源配置（内置模式下仍保留，切换回来可继续用） */
     val customSource: CustomSourceConfig = CustomSourceConfig(),
     val preferredTransitCode: TransitCodeProvider = TransitCodeProvider.ASK_ALWAYS,
@@ -262,6 +262,6 @@ class MeViewModel(
         val autoStopAfterBoarding: Boolean = true,
         val themeMode: ThemeMode = ThemeMode.System,
         val voiceAlerts: Boolean = false,
-        val engineMode: EngineMode = EngineMode.CHELAILE
+        val engineMode: EngineMode = EngineMode.MYGOLBS
     )
 }

@@ -57,7 +57,7 @@ class PersistentPreferencesTest {
         ))
         val settings = DefaultSettingsRepository.create(store, SerialWriter(backgroundScope))
         assertEquals("上海", settings.selectedCity.value.cityName)
-        assertEquals(EngineMode.CHELAILE, settings.engineMode.value)
+        assertEquals(EngineMode.MYGOLBS, settings.engineMode.value)
         assertEquals(ThemeMode.System, settings.themeMode.value)
         assertEquals(UxProfile.MaterialDefault, settings.uxProfile.value)
         assertEquals(1, settings.nearbyStopsCount.value)
@@ -100,9 +100,9 @@ class PersistentPreferencesTest {
     }
 
     @Test
-    fun freshSettingsDefaultToBuiltInChelaile() = runTest {
+    fun freshSettingsDefaultToBuiltInMygolbs() = runTest {
         val settings = DefaultSettingsRepository.create(MemoryPreferencesStore(), SerialWriter(backgroundScope))
-        assertEquals(EngineMode.CHELAILE, settings.engineMode.value)
+        assertEquals(EngineMode.MYGOLBS, settings.engineMode.value)
     }
 
     @Test

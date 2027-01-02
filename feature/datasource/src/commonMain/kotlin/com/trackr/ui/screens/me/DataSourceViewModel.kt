@@ -46,7 +46,7 @@ data class SavedRuleUi(
  * @param canSaveProtocol 地址合法，且和在用的不一样（或自建服务没在用）
  */
 data class DataSourceUiState(
-    val engineMode: EngineMode = EngineMode.CHELAILE,
+    val engineMode: EngineMode = EngineMode.MYGOLBS,
     val active: ActiveSourceUi? = null,
     val rules: List<SavedRuleUi> = emptyList(),
     val canAddRule: Boolean = true,
