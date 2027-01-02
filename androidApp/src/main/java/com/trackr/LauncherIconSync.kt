@@ -12,10 +12,6 @@ import com.trackr.core.data.repository.FavoritesRepository
 import com.trackr.core.data.repository.SettingsRepository
 import com.trackr.core.designsystem.theme.ThemeResolver
 import com.trackr.core.model.IconPackStyle
-import com.trackr.core.model.SystemThemeSeed
-import com.trackr.core.model.ThemeColorSource
-import com.trackr.core.model.ThemeColors
-import com.trackr.core.model.ThemeSeed
 import com.trackr.widget.BusStopWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,61 +53,25 @@ internal class AppForegroundState : Application.ActivityLifecycleCallbacks {
  */
 internal class LauncherIconSync(private val context: Context) {
     private val pm = context.packageManager
-
-    private data class LauncherTarget(val component: ComponentName)
-
-    private fun targetFor(pack: IconPackStyle, seed: ThemeSeed = ThemeSeed.Blue): LauncherTarget {
-        val matrix = pack == IconPackStyle.PixelDotMatrix
-        val suffix = if (seed == ThemeSeed.Blue) "" else seed.name.lowercase().replaceFirstChar { it.uppercase() }
-        val name = when {
-            matrix && suffix.isEmpty() -> "MatrixLauncher"
-            matrix -> "Matrix_$suffix"
-            suffix.isEmpty() -> "Launcher"
-            else -> "Launcher_$suffix"
-        }
-        return LauncherTarget(ComponentName(context, "com.trackr.$name"))
-    }
-
-    private val allTargets = IconPackStyle.entries.flatMap { pack ->
-        ThemeSeed.entries.map { seed -> targetFor(pack, seed) }
-    }
-
-    internal fun seedFor(colors: ThemeColors): ThemeSeed = when (colors.source) {
-        ThemeColorSource.Preset -> colors.preset
-        ThemeColorSource.Custom -> nearestLauncherSeed(colors.normalized().customRgb)
-        ThemeColorSource.System -> {
-            val rgb = systemAccentRgb(colors)
-            if (rgb != null) nearestLauncherSeed(rgb) else colors.preset
-        }
-    }
-
-    private fun systemAccentRgb(colors: ThemeColors): Int? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        val seed = if (colors.followSystem) SystemThemeSeed.Primary else colors.systemSeed
-        val res = when (seed) {
-            SystemThemeSeed.Primary -> android.R.color.system_accent1_500
-            SystemThemeSeed.Secondary -> android.R.color.system_accent2_500
-            SystemThemeSeed.Tertiary -> android.R.color.system_accent3_500
-        }
-        return try { context.getColor(res) } catch (_: Exception) { null }
-    }
+    private val standard = ComponentName(context, "com.trackr.Launcher")
+    private val matrix = ComponentName(context, "com.trackr.MatrixLauncher")
 
     suspend fun observe(
         settings: SettingsRepository,
         favorites: FavoritesRepository,
         inForeground: StateFlow<Boolean>,
     ) {
-        combine(
-            settings.uiMode,
-            settings.uxProfile,
-            settings.themeColors,
-            inForeground,
-        ) { mode, profile, colors, foreground ->
-            Triple(ThemeResolver.resolve(mode, profile).iconPack, seedFor(colors), foreground)
-        }.collect { (pack, seed, foreground) ->
+        val desiredPack = combine(settings.uiMode, settings.uxProfile) { mode, profile ->
+            ThemeResolver.resolve(mode, profile).iconPack
+        }.distinctUntilChanged()
+
+        combine(desiredPack, inForeground) { pack, foreground ->
+            pack to foreground
+        }.collect { (pack, foreground) ->
             if (foreground) return@collect
             try {
-                if (applyIcon(pack, seed)) {
+                if (applyIcon(pack)) {
+                    // 动态快捷方式默认归属于发布时的桌面入口。
                     BusStopWidgetProvider.updateDynamicShortcuts(context, favorites.favorites.value)
                 }
             } catch (e: RuntimeException) {
@@ -120,12 +80,14 @@ internal class LauncherIconSync(private val context: Context) {
         }
     }
 
-    fun applyIcon(pack: IconPackStyle, seed: ThemeSeed = ThemeSeed.Blue): Boolean {
-        val target = targetFor(pack, seed)
+    fun applyIcon(pack: IconPackStyle): Boolean {
+        val (target, previous) = when (pack) {
+            IconPackStyle.LineVector -> standard to matrix
+            IconPackStyle.PixelDotMatrix -> matrix to standard
+        }
         val changes = buildList {
-            if (!isEnabled(target.component)) add(target.component to PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
-            allTargets.filter { it.component != target.component && isEnabled(it.component) }
-                .forEach { add(it.component to PackageManager.COMPONENT_ENABLED_STATE_DISABLED) }
+            if (!isEnabled(target)) add(target to PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+            if (isEnabled(previous)) add(previous to PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
         }
         if (changes.isEmpty()) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -133,6 +95,7 @@ internal class LauncherIconSync(private val context: Context) {
                 PackageManager.ComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
             })
         } else {
+            // 老系统逐个切换，先启用新入口，避免中途失败导致桌面无入口。
             changes.forEach { (component, state) ->
                 pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
             }
@@ -142,19 +105,8 @@ internal class LauncherIconSync(private val context: Context) {
 
     private fun isEnabled(component: ComponentName): Boolean =
         when (pm.getComponentEnabledSetting(component)) {
-            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> component == ComponentName(context, "com.trackr.Launcher")
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> component == standard
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
             else -> false
         }
-}
-
-/** 把系统动态色或用户自选色映射到最近的预置色板；启动器图标只能选固定资源。 */
-internal fun nearestLauncherSeed(rgb: Int): ThemeSeed {
-    val target = rgb and 0xFFFFFF
-    return ThemeSeed.entries.minByOrNull { seed ->
-        val red = ((seed.rgb shr 16) and 0xFF) - ((target shr 16) and 0xFF)
-        val green = ((seed.rgb shr 8) and 0xFF) - ((target shr 8) and 0xFF)
-        val blue = (seed.rgb and 0xFF) - (target and 0xFF)
-        red * red + green * green + blue * blue
-    } ?: ThemeSeed.Blue
 }

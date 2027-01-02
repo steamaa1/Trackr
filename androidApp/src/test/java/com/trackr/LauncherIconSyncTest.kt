@@ -7,9 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import com.trackr.core.model.IconPackStyle
-import com.trackr.core.model.ThemeColorSource
-import com.trackr.core.model.ThemeColors
-import com.trackr.core.model.ThemeSeed
 import com.trackr.core.model.UxProfile
 import com.trackr.core.testing.FakeFavoritesRepository
 import com.trackr.core.testing.FakeSettingsRepository
@@ -52,24 +49,12 @@ class LauncherIconSyncTest {
             assertTrue(pm.getActivityInfo(ComponentName(context, MainActivity::class.java), 0).enabled)
         }
         assertFalse(sync.applyIcon(IconPackStyle.LineVector))
-        verify("com.trackr.Launcher", R.mipmap.ic_launcher_blue)
+        verify("com.trackr.Launcher", R.mipmap.ic_launcher)
         assertTrue(sync.applyIcon(IconPackStyle.PixelDotMatrix))
-        verify("com.trackr.MatrixLauncher", R.mipmap.ic_launcher_matrix_blue)
+        verify("com.trackr.MatrixLauncher", R.mipmap.ic_launcher_matrix)
         assertFalse(sync.applyIcon(IconPackStyle.PixelDotMatrix))
         assertTrue(sync.applyIcon(IconPackStyle.LineVector))
-        verify("com.trackr.Launcher", R.mipmap.ic_launcher_blue)
-        assertTrue(sync.applyIcon(IconPackStyle.LineVector, ThemeSeed.Teal))
-        verify("com.trackr.Launcher_Teal", R.mipmap.ic_launcher_teal)
-        assertTrue(sync.applyIcon(IconPackStyle.PixelDotMatrix, ThemeSeed.Teal))
-        verify("com.trackr.Matrix_Teal", R.mipmap.ic_launcher_matrix_teal)
-    }
-
-    @Test
-    fun nearestSeed_mapsSystemAccentToPresetPalette() {
-        assertEquals(ThemeSeed.Blue, nearestLauncherSeed(0x1F5FD6))
-        assertEquals(ThemeSeed.Teal, nearestLauncherSeed(0x00796B))
-        assertEquals(ThemeSeed.Rose, nearestLauncherSeed(0xB34F78))
-        assertEquals(ThemeSeed.Gray, nearestLauncherSeed(0x66717E))
+        verify("com.trackr.Launcher", R.mipmap.ic_launcher)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -97,14 +82,6 @@ class LauncherIconSyncTest {
 
         inForeground.value = false
         assertEquals("com.trackr.Launcher", activeLauncherName())
-
-        // 主题颜色变化也只在退后台后切换图标，相当于系统动态色/
-        // 预设色板的最近匹配。
-        inForeground.value = true
-        settings.setThemeColors(ThemeColors(source = ThemeColorSource.Preset, preset = ThemeSeed.Teal))
-        assertEquals("com.trackr.Launcher", activeLauncherName())
-        inForeground.value = false
-        assertEquals("com.trackr.Launcher_Teal", activeLauncherName())
 
         job.cancel()
     }

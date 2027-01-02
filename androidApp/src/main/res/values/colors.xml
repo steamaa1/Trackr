@@ -1,17 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FFFFFF</color>
-    <color name="ic_launcher_gray_background">#E7E8EA</color>
-    <color name="ic_launcher_orange_background">#F1E5D9</color>
-    <color name="ic_launcher_rose_background">#F3E3E9</color>
-    <color name="ic_launcher_purple_background">#EAE4F0</color>
-    <color name="ic_launcher_teal_background">#D6EAE7</color>
-    <color name="ic_launcher_blue_background">#DBE5F8</color>
     <color name="launcher_matrix_background">#111113</color>
-    <color name="launcher_matrix_gray_background">#24262B</color>
-    <color name="launcher_matrix_orange_background">#332213</color>
-    <color name="launcher_matrix_rose_background">#351F29</color>
-    <color name="launcher_matrix_purple_background">#282032</color>
-    <color name="launcher_matrix_teal_background">#0D2826</color>
-    <color name="launcher_matrix_blue_background">#14223E</color>
 </resources>
