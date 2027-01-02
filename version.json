@@ -1,12 +1,12 @@
 {
-  "versionCode": 34,
-  "versionName": "0.3.1.1-fork",
+  "versionCode": 35,
+  "versionName": "0.3.1.2-fork",
   "minSupportedVersionCode": 1,
-  "changelog": "## 上游更新\n\n- 本版未合并新的上游提交。\n\n## 本仓库更新\n\n- 移除启动器图标动态取色和颜色变体，恢复原有线性、点阵两套启动器图标。",
-  "downloadUrl": "https://github.com/steamaa1/Trackr/releases/tag/v0.3.1.1-fork",
+  "changelog": "## 上游更新\n\n- 本版未合并新的上游提交。\n\n## 本仓库更新\n\n- 修复从 0.3.1 升级后，旧颜色图标别名被停用导致桌面启动入口丢失的问题。\n- 覆盖安装或开机时会检查当前图标包，并自动恢复对应的桌面入口。",
+  "downloadUrl": "https://github.com/steamaa1/Trackr/releases/tag/v0.3.1.2-fork",
   "downloadUrls": {
-    "arm64-v8a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.1.1-fork/trackr-0.3.1.1-fork-arm64-v8a.apk",
-    "armeabi-v7a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.1.1-fork/trackr-0.3.1.1-fork-armeabi-v7a.apk"
+    "arm64-v8a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.1.2-fork/trackr-0.3.1.2-fork-arm64-v8a.apk",
+    "armeabi-v7a": "https://github.com/steamaa1/Trackr/releases/download/v0.3.1.2-fork/trackr-0.3.1.2-fork-armeabi-v7a.apk"
   },
   "publishTime": "2027-01-02",
   "forceUpdate": false
