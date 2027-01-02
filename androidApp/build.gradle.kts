@@ -41,7 +41,7 @@ android {
         // 版本号跟随上游基础版本：上游同步版加 -up，本仓库自主版加 -fork；
         // Git tag、versionName 与 APK 文件名保持一致（不能含空格）。
         versionCode = 32
-        versionName = "0.3.0-beta.1-fork"
+        versionName = "0.3.0-fork"
 
         buildConfigField("String", "AMAP_WEB_KEY", "\"$amapWebServiceKey\"")
         // 存储开关 USE_NEW_STORE 的默认值（true = Room + DataStore）；运行时可用 files/store_switch 覆盖，见 StoreSwitch
