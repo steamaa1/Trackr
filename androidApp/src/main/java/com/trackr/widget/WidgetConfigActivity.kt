@@ -6,18 +6,26 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,8 +34,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.trackr.core.data.repository.SettingsRepository
+import com.trackr.core.designsystem.component.TrackrActionBar
+import com.trackr.core.designsystem.component.TrackrActionButton
+import com.trackr.core.designsystem.component.TrackrActionVariant
+import com.trackr.core.designsystem.component.TrackrSettingsDivider
+import com.trackr.core.designsystem.component.TrackrSettingsGroup
+import com.trackr.core.designsystem.component.TrackrSettingsRow
+import com.trackr.core.designsystem.component.TrackrSettingsTextField
+import com.trackr.core.designsystem.component.TrackrSwitchRow
+import com.trackr.core.designsystem.component.TrackrTopBar
+import com.trackr.core.designsystem.component.TrackrTopBarNavigation
+import com.trackr.core.designsystem.theme.TrackrTheme
+import com.trackr.core.model.CustomColorThemeLibrary
+import com.trackr.core.model.ThemeColors
+import com.trackr.core.model.ThemeMode
+import com.trackr.core.model.UiMode
+import com.trackr.core.model.UxProfile
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.koin.core.context.GlobalContext
 
-/** 每个桌面小部件实例的配置页，普通 Activity 只做表单，业务逻辑都在 WidgetConfig 与 Store。 */
+/** 每个桌面小部件实例的配置页，复用应用主题与设计系统组件。 */
 class WidgetConfigActivity : ComponentActivity() {
     private var widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
 
@@ -41,96 +68,254 @@ class WidgetConfigActivity : ComponentActivity() {
         }
         val store = WidgetConfigStore(this)
         val initial = store.load(widgetId)
+        val settings = GlobalContext.getOrNull()?.let { context ->
+            try { context.get<SettingsRepository>() } catch (_: Exception) { null }
+        }
         setContent {
+            val fallbackUi = remember { MutableStateFlow(UiMode.Standard) }
+            val fallbackMode = remember { MutableStateFlow(ThemeMode.System) }
+            val fallbackColors = remember { MutableStateFlow(ThemeColors()) }
+            val fallbackThemes = remember { MutableStateFlow(CustomColorThemeLibrary()) }
+            val fallbackProfile = remember { MutableStateFlow(UxProfile.MaterialDefault) }
+            val uiMode by (settings?.uiMode ?: fallbackUi).collectAsState()
+            val themeMode by (settings?.themeMode ?: fallbackMode).collectAsState()
+            val themeColors by (settings?.themeColors ?: fallbackColors).collectAsState()
+            val customThemes by (settings?.customColorThemes ?: fallbackThemes).collectAsState()
+            val uxProfile by (settings?.uxProfile ?: fallbackProfile).collectAsState()
             var config by remember { mutableStateOf(initial) }
-            WidgetConfigForm(
-                config = config,
-                onConfigChanged = { config = it },
-                onCancel = { finish() },
-                onSave = {
-                    store.save(widgetId, config)
-                    BusStopWidgetWorker.schedulePeriodic(this@WidgetConfigActivity)
-                    BusStopWidgetWorker.refreshNow(this@WidgetConfigActivity)
-                    setResult(Activity.RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
-                    finish()
-                },
-            )
+            var showOrderDialog by remember { mutableStateOf(false) }
+            var showAppearanceDialog by remember { mutableStateOf(false) }
+            TrackrTheme(
+                uiMode = uiMode,
+                themeMode = themeMode,
+                themeColors = themeColors,
+                customColorTheme = customThemes.activeTheme,
+                uxProfile = uxProfile,
+            ) {
+                WidgetConfigForm(
+                    config = config,
+                    onConfigChanged = { config = it },
+                    onCancel = { finish() },
+                    onOpenOrder = { showOrderDialog = true },
+                    onOpenAppearance = { showAppearanceDialog = true },
+                    onSave = {
+                        store.save(widgetId, config)
+                        BusStopWidgetWorker.schedulePeriodic(this@WidgetConfigActivity)
+                        BusStopWidgetWorker.refreshNow(this@WidgetConfigActivity)
+                        setResult(Activity.RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
+                        finish()
+                    },
+                )
+                if (showOrderDialog) {
+                    ChoiceDialog(
+                        title = "收藏排序",
+                        current = config.favoriteOrder,
+                        options = listOf(
+                            WidgetFavoriteOrder.SAVED to "收藏顺序",
+                            WidgetFavoriteOrder.NEAREST to "最近到站优先",
+                        ),
+                        onDismiss = { showOrderDialog = false },
+                        onChoose = { config = config.copy(favoriteOrder = it); showOrderDialog = false },
+                    )
+                }
+                if (showAppearanceDialog) {
+                    ChoiceDialog(
+                        title = "外观",
+                        current = config.appearance,
+                        options = listOf(
+                            WidgetAppearance.FOLLOW_APP to "跟随应用",
+                            WidgetAppearance.LIGHT to "浅色",
+                            WidgetAppearance.DARK to "深色",
+                        ),
+                        onDismiss = { showAppearanceDialog = false },
+                        onChoose = { config = config.copy(appearance = it); showAppearanceDialog = false },
+                    )
+                }
+            }
         }
     }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 private fun WidgetConfigForm(
     config: WidgetConfig,
     onConfigChanged: (WidgetConfig) -> Unit,
     onCancel: () -> Unit,
+    onOpenOrder: () -> Unit,
+    onOpenAppearance: () -> Unit,
     onSave: () -> Unit,
 ) {
-    androidx.compose.material3.Surface(modifier = Modifier.padding(20.dp)) {
-        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("小部件设置", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
-            OutlinedTextField(
-                value = config.title,
-                onValueChange = { onConfigChanged(config.copy(title = it.take(12))) },
-                label = { Text("标题") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TrackrTopBar(
+                title = "小部件设置",
+                navigation = TrackrTopBarNavigation(contentDescription = "返回", onClick = onCancel),
+                containerColor = MaterialTheme.colorScheme.surface,
             )
-            formSwitch("显示收藏到站", config.showFavorites) { onConfigChanged(config.copy(showFavorites = it)) }
-            formSwitch("显示附近站点", config.showNearby) { onConfigChanged(config.copy(showNearby = it)) }
-            formSwitch("显示收藏路线", config.showRoutes) { onConfigChanged(config.copy(showRoutes = it)) }
-            formSwitch("仅显示当前城市收藏", config.favoritesCurrentCityOnly) { onConfigChanged(config.copy(favoritesCurrentCityOnly = it)) }
-            formSwitch("启用后台自动刷新", config.refreshEnabled) { onConfigChanged(config.copy(refreshEnabled = it)) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("收藏排序", modifier = Modifier.weight(1f))
-                Button(onClick = {
-                    onConfigChanged(config.copy(favoriteOrder = if (config.favoriteOrder == WidgetFavoriteOrder.SAVED) WidgetFavoriteOrder.NEAREST else WidgetFavoriteOrder.SAVED))
-                }) { Text(if (config.favoriteOrder == WidgetFavoriteOrder.SAVED) "收藏顺序" else "最近到站优先") }
+        },
+        bottomBar = {
+            TrackrActionBar(
+                buttons = listOf(
+                    TrackrActionButton(label = "取消", onClick = onCancel, variant = TrackrActionVariant.Text),
+                    TrackrActionButton(label = "保存", onClick = onSave, variant = TrackrActionVariant.Primary, fillWidth = true),
+                ),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Text(
+                text = "自定义显示在桌面上的内容与刷新方式",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TrackrSettingsGroup(title = "显示内容") {
+                TrackrSwitchRow(
+                    title = "显示收藏到站",
+                    checked = config.showFavorites,
+                    onCheckedChange = { onConfigChanged(config.copy(showFavorites = it)) },
+                )
+                TrackrSettingsDivider()
+                TrackrSwitchRow(
+                    title = "显示附近站点",
+                    checked = config.showNearby,
+                    onCheckedChange = { onConfigChanged(config.copy(showNearby = it)) },
+                )
+                TrackrSettingsDivider()
+                TrackrSwitchRow(
+                    title = "显示收藏路线",
+                    checked = config.showRoutes,
+                    onCheckedChange = { onConfigChanged(config.copy(showRoutes = it)) },
+                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("外观", modifier = Modifier.weight(1f))
-                Button(onClick = {
-                    val next = when (config.appearance) {
-                        WidgetAppearance.FOLLOW_APP -> WidgetAppearance.LIGHT
-                        WidgetAppearance.LIGHT -> WidgetAppearance.DARK
-                        WidgetAppearance.DARK -> WidgetAppearance.FOLLOW_APP
-                    }
-                    onConfigChanged(config.copy(appearance = next))
-                }) { Text(when (config.appearance) {
-                    WidgetAppearance.FOLLOW_APP -> "跟随应用"
-                    WidgetAppearance.LIGHT -> "浅色"
-                    WidgetAppearance.DARK -> "深色"
-                }) }
+            TrackrSettingsGroup(title = "收藏与外观") {
+                TrackrSwitchRow(
+                    title = "仅显示当前城市收藏",
+                    checked = config.favoritesCurrentCityOnly,
+                    onCheckedChange = { onConfigChanged(config.copy(favoritesCurrentCityOnly = it)) },
+                )
+                TrackrSettingsDivider()
+                TrackrSwitchRow(
+                    title = "启用后台自动刷新",
+                    checked = config.refreshEnabled,
+                    onCheckedChange = { onConfigChanged(config.copy(refreshEnabled = it)) },
+                )
+                TrackrSettingsDivider()
+                TrackrSettingsRow(
+                    title = "收藏排序",
+                    value = when (config.favoriteOrder) {
+                        WidgetFavoriteOrder.SAVED -> "收藏顺序"
+                        WidgetFavoriteOrder.NEAREST -> "最近到站优先"
+                    },
+                    onClick = onOpenOrder,
+                )
+                TrackrSettingsDivider()
+                TrackrSettingsRow(
+                    title = "外观",
+                    value = when (config.appearance) {
+                        WidgetAppearance.FOLLOW_APP -> "跟随应用"
+                        WidgetAppearance.LIGHT -> "浅色"
+                        WidgetAppearance.DARK -> "深色"
+                    },
+                    onClick = onOpenAppearance,
+                )
+                TrackrSettingsDivider()
+                TrackrSwitchRow(
+                    title = "显示进度条",
+                    checked = config.showProgress,
+                    onCheckedChange = { onConfigChanged(config.copy(showProgress = it)) },
+                )
+                TrackrSettingsDivider()
+                TrackrSwitchRow(
+                    title = "显示更新时间",
+                    checked = config.showUpdatedAt,
+                    onCheckedChange = { onConfigChanged(config.copy(showUpdatedAt = it)) },
+                )
             }
-            formSwitch("显示进度条", config.showProgress) { onConfigChanged(config.copy(showProgress = it)) }
-            formSwitch("显示更新时间", config.showUpdatedAt) { onConfigChanged(config.copy(showUpdatedAt = it)) }
-            numberField("收藏显示数量（0 自动 / 1–6）", config.favoriteLimit) { onConfigChanged(config.copy(favoriteLimit = it)) }
-            numberField("附近站点数量（0–2）", config.nearbyCount) { onConfigChanged(config.copy(nearbyCount = it)) }
-            numberField("路线数量（0–2）", config.routeCount) { onConfigChanged(config.copy(routeCount = it)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(onClick = onCancel) { Text("取消") }
-                Button(onClick = onSave) { Text("保存") }
+            TrackrSettingsGroup(title = "显示数量") {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    TrackrSettingsTextField(
+                        value = config.title,
+                        onValueChange = { onConfigChanged(config.copy(title = it.take(12))) },
+                        placeholder = "追客",
+                        label = "标题",
+                        singleLine = true,
+                    )
+                    TrackrSettingsTextField(
+                        value = config.favoriteLimit.toString(),
+                        onValueChange = { value ->
+                            onConfigChanged(config.copy(favoriteLimit = value.filter(Char::isDigit).take(2).toIntOrNull() ?: 0))
+                        },
+                        placeholder = "0 自动",
+                        label = "收藏显示数量（0 自动 / 1–6）",
+                        singleLine = true,
+                        keyboardType = KeyboardType.Number,
+                    )
+                    TrackrSettingsTextField(
+                        value = config.nearbyCount.toString(),
+                        onValueChange = { value ->
+                            onConfigChanged(config.copy(nearbyCount = value.filter(Char::isDigit).take(1).toIntOrNull() ?: 0))
+                        },
+                        placeholder = "1",
+                        label = "附近站点数量（0–2）",
+                        singleLine = true,
+                        keyboardType = KeyboardType.Number,
+                    )
+                    TrackrSettingsTextField(
+                        value = config.routeCount.toString(),
+                        onValueChange = { value ->
+                            onConfigChanged(config.copy(routeCount = value.filter(Char::isDigit).take(1).toIntOrNull() ?: 0))
+                        },
+                        placeholder = "1",
+                        label = "路线数量（0–2）",
+                        singleLine = true,
+                        keyboardType = KeyboardType.Number,
+                    )
+                }
             }
         }
     }
 }
 
-@androidx.compose.runtime.Composable
-private fun formSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun numberField(label: String, value: Int, onChange: (Int) -> Unit) {
-    OutlinedTextField(
-        value = value.toString(),
-        onValueChange = { onChange(it.filter(Char::isDigit).toIntOrNull() ?: 0) },
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth(),
+@Composable
+private fun <T> ChoiceDialog(
+    title: String,
+    current: T,
+    options: List<Pair<T, String>>,
+    onDismiss: () -> Unit,
+    onChoose: (T) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEach { (value, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onChoose(value) }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = value == current, onClick = { onChoose(value) })
+                        Text(label, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        },
     )
 }
