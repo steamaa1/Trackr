@@ -197,6 +197,35 @@
                 android:resource="@xml/bus_stop_widget_info" />
         </receiver>
 
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_title" />
+
+        <receiver
+            android:name=".widget.BusStopWidgetSmallProvider"
+            android:exported="true"
+            android:label="@string/widget_name_small">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/bus_stop_widget_small_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BusStopWidgetLargeProvider"
+            android:exported="true"
+            android:label="@string/widget_name_large">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/bus_stop_widget_large_info" />
+        </receiver>
+
         <!-- 应用内更新：把缓存目录里的安装包以 content:// 交给系统安装器，不导出、只给临时读权限 -->
         <provider
             android:name="androidx.core.content.FileProvider"

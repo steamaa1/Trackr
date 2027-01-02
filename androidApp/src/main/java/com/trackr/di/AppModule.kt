@@ -26,6 +26,7 @@ import com.trackr.core.domain.platform.AppUpdateInstaller
 import com.trackr.core.domain.platform.LocationSource
 import com.trackr.core.domain.platform.MonotonicClock
 import com.trackr.core.domain.platform.ReminderAlarms
+import com.trackr.core.domain.platform.SystemThemeColorSupport
 import com.trackr.core.domain.platform.TrackingController
 import com.trackr.core.domain.platform.UpdateChecker
 import com.trackr.core.domain.tracking.TrackingEngine
@@ -61,6 +62,7 @@ import com.trackr.service.LiveProgressNotifier
 import com.trackr.util.ReminderAlarmScheduler
 import com.trackr.util.ReminderScheduleState
 import com.trackr.widget.BusStopWidgetUpdater
+import com.trackr.widget.WidgetConfigStore
 import com.trackr.widget.FavoritesShortcutWidgetSync
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
@@ -148,7 +150,8 @@ val appModule: Module = module {
         DefaultSettingsRepository.create(
             store = get(),
             writer = get(TransitWriterQualifier),
-            initial = get(TransitSnapshotQualifier)
+            initial = get(TransitSnapshotQualifier),
+            systemColors = get<SystemThemeColorSupport>(),
         )
     }
     single<SearchHistoryRepository> {
@@ -192,7 +195,13 @@ val appModule: Module = module {
     // 收藏真变了才同步桌面快捷方式和小组件
     single { FavoritesShortcutWidgetSync(androidContext(), get(), get(AppScopeQualifier)) }
     // 桌面小组件取数：所有实例共用一次请求，走 RealtimeRepository 的合并缓存
-    single { BusStopWidgetUpdater(favoritesRepository = get(), realtime = get()) }
+    single<WidgetConfigStore> { WidgetConfigStore(androidContext()) }
+    single { BusStopWidgetUpdater(
+        favoritesRepository = get(),
+        realtime = get(),
+        selectedCity = { get<SettingsRepository>().selectedCity.value },
+        userLocation = { get<UserLocationStore>().userLocation.value },
+    ) }
 
     // 追踪通知与强提醒组件（单例）
     single {
