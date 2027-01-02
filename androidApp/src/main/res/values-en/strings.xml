@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Trackr</string>
+    <string name="widget_config_title">Widget settings</string>
     <string name="widget_name">Transit Stop Widget</string>
     <string name="widget_desc">Track upcoming bus arrivals and remaining stops right on your home screen</string>
+    <string name="widget_name_small">Transit Widget · Small</string>
+    <string name="widget_desc_small">A resizable 2×2 transit arrival widget</string>
+    <string name="widget_name_large">Transit Panel</string>
+    <string name="widget_desc_large">Favorites, nearby stops, and routes in a freely resizable widget</string>
     <string name="shortcut_alipay_transit_code_short">Alipay Code</string>
     <string name="shortcut_alipay_transit_code_long">Open Alipay Transit Code</string>
     <string name="shortcut_unionpay_transit_code_short">UnionPay Code</string>

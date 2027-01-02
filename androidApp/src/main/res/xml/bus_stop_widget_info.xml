@@ -10,4 +10,5 @@
     android:resizeMode="horizontal|vertical"
     android:initialLayout="@layout/widget_bus_stop"
     android:description="@string/widget_desc"
+    android:configure="com.trackr.widget.WidgetConfigActivity"
     android:widgetCategory="home_screen" />

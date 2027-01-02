@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">追客</string>
+    <string name="widget_config_title">小部件设置</string>
     <string name="widget_name">实时公交候车卡</string>
     <string name="widget_desc">在桌面实时查看常用公交站下一班车剩余站数与预计到站时间</string>
+    <string name="widget_name_small">公交候车 · 小</string>
+    <string name="widget_desc_small">2×2 起步，可自由调整的公交候车小部件</string>
+    <string name="widget_name_large">公交出行面板</string>
+    <string name="widget_desc_large">多行收藏到站、附近站点与路线，可自由调整尺寸</string>
     <string name="shortcut_alipay_transit_code_short">支付宝乘车码</string>
     <string name="shortcut_alipay_transit_code_long">打开支付宝乘车码</string>
     <string name="shortcut_unionpay_transit_code_short">云闪付乘车码</string>

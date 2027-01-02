@@ -33,7 +33,7 @@ class BusStopWidgetProvider : GlanceAppWidgetReceiver() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        BusStopWidgetWorker.cancel(context)
+        BusStopWidgetWorker.cancelIfNoWidgets(context)
     }
 
     companion object {

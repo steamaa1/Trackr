@@ -54,6 +54,7 @@ class BackupRulesTest {
     private val mustExclude = listOf(
         Rule("exclude", "file", "${TrackrDataStoreFiles.DIRECTORY}/${TrackrDataStoreFiles.AMAP_KEYS}"),
         Rule("exclude", "file", "${TrackrDataStoreFiles.DIRECTORY}/${TrackrDataStoreFiles.TRACKING_SESSION}"),
+        Rule("exclude", "sharedpref", "widget_config.xml"),
         // 旧 SharedPreferences 的 Key 文件保留到旧文件删掉
         Rule("exclude", "sharedpref", "trackr_amap_keys.xml")
     )

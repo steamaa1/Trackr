@@ -10,11 +10,13 @@
         <exclude domain="file" path="datastore/trackr_amap_keys.preferences_pb" />
         <exclude domain="file" path="datastore/tracking_session.json" />
         <exclude domain="file" path="store_switch" />
+        <exclude domain="sharedpref" path="widget_config.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="trackr_amap_keys.xml" />
         <exclude domain="file" path="datastore/trackr_amap_keys.preferences_pb" />
         <exclude domain="file" path="datastore/tracking_session.json" />
         <exclude domain="file" path="store_switch" />
+        <exclude domain="sharedpref" path="widget_config.xml" />
     </device-transfer>
 </data-extraction-rules>

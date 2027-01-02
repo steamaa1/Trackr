@@ -6,20 +6,15 @@ import com.trackr.core.domain.arrival.ArrivalState
 import com.trackr.core.domain.arrival.ArrivalText
 import com.trackr.core.model.BusLineDetail
 import com.trackr.core.model.FavoriteStationLine
+import com.trackr.core.model.NearbyStopLineStatus
 import com.trackr.core.model.TransitCity
 import com.trackr.core.model.displayLineName
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
 
-/**
- * 小组件一次刷新的结果，所有实例共用一份。
- *
- * @param favoriteId 这份结果对应的收藏；收藏换了以后旧结果不再显示
- * @param etaText 倒计时大字
- * @param progressPercent 进度条 0..100
- * @param updatedAtMillis 右上角「HH:mm」用的时刻
- */
+/** 旧版本单条收藏到站快照，保留用于 Glance state 迁移和测试兼容。 */
+@Serializable
 data class BusStopWidgetEta(
     val favoriteId: String,
     val etaText: String,
@@ -27,90 +22,162 @@ data class BusStopWidgetEta(
     val updatedAtMillis: Long
 )
 
+/** 一次刷新得到的收藏、附近站点、路线混合快照；每个 widget 实例保存自己的筛选结果。 */
+@Serializable
+data class WidgetSnapshot(
+    val favorites: List<WidgetFavoriteSnapshot> = emptyList(),
+    val nearbyStops: List<WidgetNearbySnapshot> = emptyList(),
+    val routes: List<WidgetRouteSnapshot> = emptyList(),
+    val updatedAtMillis: Long = 0L,
+    val stale: Boolean = false,
+)
+
+@Serializable
+data class WidgetFavoriteSnapshot(
+    val favoriteId: String,
+    val etaText: String,
+    val progressPercent: Int,
+)
+
+@Serializable
+data class WidgetNearbySnapshot(
+    val cityId: String = "",
+    val stopId: String = "",
+    val stopName: String,
+    val distanceMeters: Int?,
+    val lines: List<WidgetNearbyLineSnapshot>,
+)
+
+@Serializable
+data class WidgetNearbyLineSnapshot(
+    val name: String,
+    val etaText: String,
+)
+
+@Serializable
+data class WidgetRouteSnapshot(
+    val routeId: String,
+    val name: String,
+    val originStopName: String,
+    val destinationStopName: String,
+)
+
 /**
- * 小组件取数逻辑：
- * - 所有实例显示同一条收藏（第一条），一次刷新只请求一次实时数据再分给各实例；
- * - 城市带上收藏里的行政区划编码；
- * - 最近车按 `order + segmentProgress`（[ArrivalText.nearestBus]）；
- * - 请求限时 [timeoutMillis]，超时或失败显示「点击刷新同步数据」；
- * - 先推一版「查询中…」的基础布局，再推结果。
- *
- * 取数走 [RealtimeRepository]，和首页、详情页同时刷新时命中它的 2 秒合并缓存。
+ * 取数统一经过公寓仓库：收藏到站逐条查询，附近站点按当前城市+最近坐标查询，
+ * 路线只缓存名称/方向，不伪造实时到站。所有请求沿用 [FETCH_TIMEOUT_MS]。
  */
 class BusStopWidgetUpdater(
     private val favoritesRepository: FavoritesRepository,
     private val realtime: RealtimeRepository,
+    private val selectedCity: () -> TransitCity? = { null },
+    private val userLocation: () -> Pair<Double, Double>? = { null },
     private val nowMillis: () -> Long = System::currentTimeMillis,
-    private val timeoutMillis: Long = FETCH_TIMEOUT_MS
+    private val timeoutMillis: Long = FETCH_TIMEOUT_MS,
 ) {
-
-    /** 收藏列表；小组件显示第一条 */
-    val favorites: StateFlow<List<FavoriteStationLine>> get() = favoritesRepository.favorites
-
-    /** 小组件显示的收藏：第一条，没有就是 null（显示空状态） */
+    val favorites get() = favoritesRepository.favorites
     fun currentFavorite(): FavoriteStationLine? = favorites.value.firstOrNull()
 
-    /**
-     * 刷新 [instances] 个实例：先 [publish] 一次「查询中…」，取数后再 [publish] 一次结果。
-     * 没有实例或没有收藏时不发请求、不 publish（空状态由界面直接按收藏画）。
-     */
-    suspend fun <T> refresh(
-        instances: List<T>,
-        publish: suspend (instances: List<T>, eta: BusStopWidgetEta) -> Unit
+    suspend fun refresh(
+        instances: List<Int>,
+        publish: suspend (List<Int>, BusStopWidgetEta) -> Unit,
     ) {
         if (instances.isEmpty()) return
         val favorite = currentFavorite() ?: return
-
         publish(instances, loading(favorite))
-
+        val city = TransitCity(favorite.cityId, favorite.cityName, mygolbsCityCode = favorite.mygolbsCityCode.takeIf { it.isNotBlank() })
         val (text, progress) = try {
             val detail = withTimeoutOrNull(timeoutMillis) {
                 realtime.getLineDetail(
-                    city = TransitCity(
-                        cityId = favorite.cityId,
-                        cityName = favorite.cityName,
-                        mygolbsCityCode = favorite.mygolbsCityCode.takeIf { it.isNotBlank() }
-                    ),
+                    city = city,
                     lineId = favorite.lineId,
                     targetOrder = favorite.targetOrder,
                     stationId = favorite.targetStopId,
                     source = favorite.source,
                     lineNameHint = favorite.displayLineName,
-                    directionHint = favorite.direction
+                    directionHint = favorite.direction,
                 ).getOrNull()
             }
             widgetEtaOf(favorite, detail)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // 原来进度保持基础布局的 0
             ETA_NETWORK_ERROR to 0
         }
         publish(instances, BusStopWidgetEta(favorite.id, text, progress, nowMillis()))
     }
 
-    /** 基础布局：「查询中…」、进度 0 */
+    internal suspend fun buildSnapshot(
+        city: TransitCity?,
+        location: Pair<Double, Double>?,
+        previous: WidgetSnapshot?,
+        publish: (suspend (WidgetSnapshot) -> Unit)?,
+    ): WidgetSnapshot {
+        val favorites = favoritesRepository.favorites.value
+        val routes = favoritesRepository.routes.value
+        val favoriteSnapshots = favorites.map { favorite ->
+            val textProgress = try {
+                val detail = withTimeoutOrNull(timeoutMillis) {
+                    realtime.getLineDetail(
+                        city = TransitCity(favorite.cityId, favorite.cityName, mygolbsCityCode = favorite.mygolbsCityCode.takeIf { it.isNotBlank() }),
+                        lineId = favorite.lineId,
+                        targetOrder = favorite.targetOrder,
+                        stationId = favorite.targetStopId,
+                        source = favorite.source,
+                        lineNameHint = favorite.displayLineName,
+                        directionHint = favorite.direction,
+                    ).getOrNull()
+                }
+                widgetEtaOf(favorite, detail)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ETA_NETWORK_ERROR to 0
+            }
+            WidgetFavoriteSnapshot(favorite.id, textProgress.first, textProgress.second)
+        }
+        val nearby = if (city != null && location != null) {
+            try {
+                val result = withTimeoutOrNull(timeoutMillis) {
+                    realtime.getNearbyStops(city, location.first, location.second, limit = 2).getOrNull()
+                }
+                result?.map { stop ->
+                    WidgetNearbySnapshot(
+                        cityId = city?.cityId.orEmpty(),
+                        stopId = stop.stopId,
+                        stopName = stop.name,
+                        distanceMeters = stop.distanceMeters?.takeIf { it > 0 },
+                        lines = stop.lines.take(2).map { line -> WidgetNearbyLineSnapshot(line.line.name, arrivalTextOf(line)) },
+                    )
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        } else null
+        val routeSnapshots = routes.map { route ->
+            WidgetRouteSnapshot(route.id, route.name, route.originStopName, route.destinationStopName)
+        }
+        val now = nowMillis()
+        val hadStale = favoriteSnapshots.any { it.etaText == ETA_TIMEOUT || it.etaText == ETA_NETWORK_ERROR }
+        return WidgetSnapshot(
+            favorites = favoriteSnapshots,
+            nearbyStops = nearby ?: previous?.nearbyStops.orEmpty(),
+            routes = routeSnapshots,
+            updatedAtMillis = if (favoriteSnapshots.isNotEmpty() && !hadStale) now else previous?.updatedAtMillis ?: now,
+            stale = favoriteSnapshots.any { it.etaText == ETA_TIMEOUT || it.etaText == ETA_NETWORK_ERROR },
+        )
+    }
+
     fun loading(favorite: FavoriteStationLine): BusStopWidgetEta =
         BusStopWidgetEta(favorite.id, ETA_LOADING, 0, nowMillis())
 
     companion object {
-        /** 实时请求超时（7 秒，超时后显示点击刷新提示） */
         const val FETCH_TIMEOUT_MS = 7_000L
-
         const val ETA_LOADING = "查询中…"
         const val ETA_TIMEOUT = "点击刷新同步数据"
         const val ETA_NETWORK_ERROR = "网络连接异常，点击刷新"
     }
 }
 
-/**
- * 根据线路详情算小组件主文案与进度（原 `BusStopWidgetProvider.buildEta`，逻辑不变）。
- * [detail] 为 null（超时 / 失败）时是「点击刷新同步数据」。
- */
 internal fun widgetEtaOf(favorite: FavoriteStationLine, detail: BusLineDetail?): Pair<String, Int> {
     if (detail == null) return BusStopWidgetUpdater.ETA_TIMEOUT to 0
-
-    // 到站文字走 ArrivalText（「到站了」按 ArrivalRules 判；车都过了只给下一班始发时间）
     val line = detail.line
     val state = ArrivalText.stateFor(
         targetOrder = favorite.targetOrder,
@@ -137,3 +204,6 @@ internal fun widgetEtaOf(favorite: FavoriteStationLine, detail: BusLineDetail?):
     }
     return text to progress
 }
+
+private fun arrivalTextOf(line: com.trackr.core.model.NearbyStopLineStatus): String =
+    line.statusText.ifBlank { line.preArrivalTime?.let { "约 $it 分钟" } ?: "等待到站" }

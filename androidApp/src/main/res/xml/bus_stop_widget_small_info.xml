@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2×2 入口，仍可自由缩放；刷新由 BusStopWidgetWorker 统一执行。 -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="0"
+    android:resizeMode="horizontal|vertical"
+    android:initialLayout="@layout/widget_bus_stop"
+    android:description="@string/widget_desc_small"
+    android:configure="com.trackr.widget.WidgetConfigActivity"
+    android:widgetCategory="home_screen" />
